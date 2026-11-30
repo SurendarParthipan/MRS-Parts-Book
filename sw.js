@@ -1,5 +1,5 @@
 // Offline support. Bump CACHE whenever app files change.
-const CACHE = 'mrs-parts-v5';
+const CACHE = 'mrs-parts-v6';
 const CORE = ['./', 'index.html', 'css/app.css', 'js/app.js', 'js/ask.js', 'js/catalog.js', 'js/cloud.js', 'js/db.js', 'js/data.js', 'js/icons.js', 'js/prices.js', 'js/search.js', 'js/ui.js',
   'manifest.webmanifest', 'img/logo-mark.png', 'img/icon-192.png', 'img/icon-512.png'];
 
