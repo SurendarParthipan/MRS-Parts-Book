@@ -4,12 +4,13 @@ import * as db from './db.js';
 import { icon } from './icons.js';
 import { $, $$, esc, toast, sheet, confirmBox, imgTag, hydrate, importPhoto, pickFiles, lightbox, countUp, avatar, fmtDate, today, forgetPhoto, setPhotoFetcher } from './ui.js';
 import * as cloud from './cloud.js';
+import { initQuick, openQuick, openShare, wireMic, canListen } from './quick.js';
 import { initTools, toolCards, renderTools, renderCompare, renderQuote, renderPractice, renderWatch } from './tools.js';
 import { money, num, range, priceOf, priceText, needsPrice, soldStats, migrate } from './prices.js';
 import { search, highlight, norm } from './search.js';
 import { answer } from './ask.js';
 
-const VERSION = '1.4.0';
+const VERSION = '1.5.0';
 const view = $('#view');
 const ui = {
   group: 'all',
@@ -66,6 +67,7 @@ function shell(route) {
     <a class="brand" href="#/"><img src="img/logo-mark.png" alt=""><div><b>Parts Book</b><small>M.R. &amp; Sons Vehicle Parts</small></div></a>
     <button class="nav-search" data-act="search">${icon('search', 16)}<span>Search parts…</span><kbd>Ctrl K</kbd></button>
     <a class="nav-link ${on('home')}" href="#/">${icon('home', 18)}Home</a>
+    <button class="nav-link" data-act="quick">${icon('camera', 18)}Quick capture</button>
     <a class="nav-link ${route === 'cats' && !g ? 'on' : ''}" href="#/cats">${icon('grid', 18)}All categories<span class="count">${C.categories.length}</span></a>
     <a class="nav-link ${on('check')}" href="#/check">${icon('tag', 18)}No price yet<span class="count">${n}</span></a>
     <a class="nav-link ${on('tools')}" href="#/tools">${icon('trend', 18)}Price tools</a>
@@ -81,7 +83,7 @@ function shell(route) {
   $('#tabbar').innerHTML = `
     <a class="tab ${on('home')}" href="#/">${icon('home', 22)}Home</a>
     <a class="tab ${on('cats')}" href="#/cats">${icon('grid', 22)}Parts</a>
-    <button class="tab add" data-act="add"><span class="fab">${icon('plus', 24)}</span></button>
+    <button class="tab add" data-act="quick" aria-label="Quick capture"><span class="fab">${icon('camera', 24)}</span></button>
     <button class="tab" data-act="ask">${icon('chat', 22)}Ask</button>
     <a class="tab ${['settings', 'sales', 'manage', 'help', 'check', 'tools'].includes(route) ? 'on' : ''}" href="#/settings">${icon('more', 22)}More</a>`;
 }
@@ -165,7 +167,7 @@ function renderHome() {
       <h1>Your parts &amp; prices</h1>
       <p>Every model, photo and price in one place. Tap a category to see what we stock and what it sells for.</p>
     </div>
-    <button class="btn primary lg" data-act="add">${icon('plus', 18)}Add a model</button></div>
+    <button class="btn lg" data-act="add">${icon('plus', 18)}Add a model</button><button class="btn primary lg" data-act="quick">${icon('camera', 18)}Quick capture</button></div>
 
     <div class="stats" style="--i:1">
       <div class="stat spot"><div class="lbl">${icon('box', 16)}Models</div><div class="val tnum" data-count="${all.length}">0</div><div class="sub">across ${C.categories.length} categories</div></div>
@@ -296,6 +298,7 @@ function renderItem(id) {
         ${isSold(it) ? `<div class="sold-banner">${icon('check', 18)}<div><b>Sold${it.soldAt ? ' on ' + fmtDate(it.soldAt) : ''}</b><span>Hidden from your lists. Its photos, prices and history are kept.</span></div><button class="btn sm" data-act="restock">Back in stock</button></div>` : ''}
         <div class="d-title"><h1>${esc(it.name)}</h1>
           ${isSold(it) ? '' : `<button class="btn primary" data-act="sold">${icon('cash', 16)}Sold it</button>`}
+          <button class="btn" data-act="share">${icon('send', 16)}Send</button>
           <button class="btn" data-act="edit">${icon('edit', 16)}Edit</button></div>
         <div class="d-sub">
           <a class="badge gold" href="#/c/${c.id}">${esc(c.name)}</a>
@@ -560,6 +563,7 @@ function openPrices(it) {
   const s = sheet({
     title: p.min != null ? 'Change price' : 'Set price',
     body: `<div class="form">
+      ${canListen ? `<div class="qc-voice sm"><button type="button" class="mic" data-mic aria-label="Speak the price">${icon('mic', 22)}</button><div><b>Speak the price</b><span data-live>e.g. “Father says 5500” or “1500 to 1700, Brother 1”</span></div></div>` : ''}
       ${priceFields(p)}
       ${sold ? `<div class="insight">${icon('trend', 18)}<div>Sold ${sold.n}×, usually <b>${money(sold.mid)}</b>${sold.n > 1 ? ` (${money(sold.min)} – ${money(sold.max)})` : ''}.</div></div>` : ''}
       <div class="form-row"><div class="field"><label for="p-date">Date</label><input class="input" id="p-date" type="date" value="${today()}"></div>
@@ -570,6 +574,11 @@ function openPrices(it) {
   });
   const el = s.el;
   pickGroup(el, 'who', true);
+  wireMic(el, r => {
+    if (r.min != null) { $('#p-min', el).value = r.min; $('#p-max', el).value = r.max !== r.min ? r.max : ''; }
+    else toast("I didn't catch a price — say it like “5500” or “1500 to 1700”");
+    if (r.who.length) $$('[data-pick="who"] .chip', el).forEach(c => c.classList.toggle('on', r.who.includes(c.dataset.v)));
+  }, { live: $('[data-live]', el) });
   setTimeout(() => { if (matchMedia('(pointer: fine)').matches) $('#p-min', el)?.focus(); }, 60);
   el.querySelector('[data-save]').onclick = async () => {
     const pr = readPrice(el);
@@ -899,6 +908,7 @@ function renderHelp() {
     ['search', 'Search', `Tap the search icon (or press <b>Ctrl K</b> on PC). Type any part of a name, code, brand or truck model — small typos are fine.`],
     ['users', 'Family names', `Settings → <b>Family</b>. Change “Brother 1 / Brother 2” to real names, or add more people. These are the names you tap when setting a price.`],
     ['download', 'Backup & moving to a new device', `Settings → <b>Save a backup file</b> saves everything (models, photos, prices, your categories and lists) into one file. On another PC or phone open the app and use <b>Restore from backup</b>. Even with cloud sync on, save a backup once a month — it is your own copy.`],
+    ['camera', 'Quick capture, voice and sending to customers', `<b>Quick capture</b> (the camera button at the bottom on the phone, or in the sidebar): the camera opens straight away. Take the photo, tap the category, type or say the name and price, then <b>Save</b>. <b>Save &amp; next</b> keeps the category and opens the camera again — good for walking the yard. If you already have that model, it asks whether to add the photo and price to it.<br><br><b>Voice:</b> tap the round mic and speak, e.g. “GE13, Father says 5500” or “front axle CD48, 1500 to 1700, Brother 1”. It fills in the model, category, price and who — check it, then Save. The mic is also in <b>Set price</b>. Voice needs internet on most phones and works best in Chrome. If the mic is blocked, tap the lock icon next to the web address and allow it.<br><br><b>Send to customer:</b> on a model tap <b>Send</b> (or on the quote page). It makes a picture card with the photo, name, what it fits and the price (your “start at” price, another price, or no price). Tap <b>Share</b> and pick WhatsApp. Put your phone number on the card once — it is remembered.`],
     ['trend', 'Price tools — learn the market', `Open <b>Price tools</b> (sidebar, Home, or Settings on the phone).<br><br><b>What should I quote?</b> When a customer asks for a part, pick it. You get <b>Start at</b> (the top of your price, or what it usually sold for if that is higher) and <b>Don't go below</b> (the bottom of your price), plus why: who gave the price and when, what it really sold for, and similar models. <b>Copy for WhatsApp</b> copies a ready message. It warns you when a price is more than 6 months old.<br><br><b>Compare:</b> on any model tap <b>Compare</b>, then add up to 3 more. Cheapest is green, highest is gold.<br><br><b>Practice cards:</b> guess the price of a part, then see the real one. 3 points inside the price, 2 within 10%, 1 within 25%. Parts you miss come back more often.<br><br><b>Price watch:</b> prices that went up or down, ranges where the family differ a lot, sales that don't match your price, and prices to check again.<br><br>All of these only use the prices and sales you saved — the more you add, the better they get.`],
     ['cloud', 'Cloud sync — PC and phone together', `<b>Set up (once, on the PC):</b> Settings → <b>Set up cloud sync</b> and follow the 5 steps. Your data goes to your own free Supabase project; only you can sign in.<br><br><b>Phone:</b> on the PC open Settings → <b>Cloud settings</b> → <b>Copy phone setup link</b>, send it to yourself, open it on the phone and sign in with the same email and password. Then in the phone's browser menu tap <b>Add to Home screen</b> (Chrome) or <b>Share → Add to Home Screen</b> (Safari).<br><br><b>Every day:</b> nothing to do. Changes upload by themselves within a few seconds, and the other device picks them up within a minute or when you open the app. The cloud icon next to Settings shows green = up to date, gold = syncing, red = problem. No internet? Keep working — it syncs when you are back online.<br><br><b>Same model changed on both?</b> The newest change wins.<br><b>Problem?</b> Settings → Cloud sync shows the reason. "Wrong email or password" → sign in again. "The table is missing" → run the setup code again (step 2). Free Supabase projects pause after a week with no use — open supabase.com and press <b>Restore</b>, your data is safe.`],
     ['sun', 'Light or dark', `Tap the sun/moon icon, or Settings → <b>Theme</b>.`],
@@ -1087,7 +1097,7 @@ async function seedWebsite({ quiet } = {}) {
 
 // ============================================================ events
 document.addEventListener('click', async e => {
-  const t = e.target.closest('[data-cat-move],[data-showsold],[data-list],[data-cat-edit],[data-act],[data-group],[data-brand],[data-layout],[data-tab],[data-g],[data-del-hist],[data-del-sale],[data-theme-set],[data-fam-del],[data-price-id]');
+  const t = e.target.closest('[data-cat-move],[data-showsold],[data-list],[data-cat-edit],[data-act],[data-group],[data-brand],[data-layout],[data-tab],[data-g],[data-del-hist],[data-del-sale],[data-theme-set],[data-fam-del],[data-price-id],[data-share-id]');
   if (!t) return;
   const id = (location.hash.match(/^#\/i\/([\w]+)/) || [])[1];
   const it = id && db.getItem(id);
@@ -1108,6 +1118,7 @@ document.addEventListener('click', async e => {
   if (d.showsold) { ui.showSold = ui.showSold === d.showsold ? null : d.showsold; renderKeep(); return; }
   if (d.list) { openListEditor(d.list); return; }
   if (d.catEdit != null) { openCatEditor(d.catEdit || null); return; }
+  if (d.shareId) { const x = db.getItem(d.shareId); if (x) openShare(x); return; }
   if (d.priceId) { const x = db.getItem(d.priceId); if (x) openPrices(x); return; }
   if (d.delHist && it) {
     const h = it.history.find(x => x.id === d.delHist);
@@ -1130,6 +1141,8 @@ document.addEventListener('click', async e => {
     case 'sold': it && openSold(it); break;
     case 'restock': if (it) { delete it.status; delete it.soldAt; await db.saveItem(it); toast(`${it.name} is back on your lists`); } break;
     case 'ask': openAsk(); break;
+    case 'quick': openQuick({ cat: (location.hash.match(/^#\/c\/([\w]+)/) || [])[1] || (it && it.cat) || '' }); break;
+    case 'share': it && openShare(it); break;
     case 'resetcat': if (await confirmBox({ title: 'Reset categories & lists?', text: 'Categories, groups, brands, conditions and shop words go back to the original setup. Your models are kept — any in a category you added will show under "Other".', ok: 'Reset', danger: false })) {
       await resetCatalog(); toast('Categories and lists reset');
     } break;
@@ -1237,6 +1250,7 @@ function renderKeep() {
   db.onChange(() => renderKeep());
   setPhotoFetcher(cloud.fetchPhoto);
   cloud.onStatus(updateSyncUI);
+  initQuick({ people, whoText, setPrice, openItemForm, go, copyText });
   initTools({ view, topbar, thumbOf, allIt, getItem: db.getItem, whoText, copyText, renderKeep });
   cloud.initCloud({
     onRemoteChange: async () => { // the other device changed something

@@ -212,6 +212,7 @@ export function renderQuote(qs) {
         <div class="q-acts">
           ${start != null ? `<button class="btn primary" data-tool="q-copy" data-id="${it.id}">${icon('copy', 16)}Copy for WhatsApp</button>` : ''}
           <button class="btn ${start != null ? '' : 'primary'}" data-price-id="${it.id}">${icon(p ? 'edit' : 'plus', 16)}${p ? 'Update price' : 'Set price'}</button>
+          <button class="btn" data-share-id="${it.id}">${icon('send', 16)}Send card</button>
           <a class="btn" href="#/i/${it.id}">${icon('box', 16)}Open model</a>
         </div>
       </div>

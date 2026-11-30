@@ -62,14 +62,16 @@ export function sheet({ title, body, foot, wide, cls = '', onClose }) {
 export const topSheet = () => stack[stack.length - 1];
 document.addEventListener('keydown', e => { if (e.key === 'Escape' && stack.length) { e.preventDefault(); topSheet().close(); } });
 
-export function confirmBox({ title, text, ok = 'Delete', danger = true }) {
+// with `cancel` given: resolves true (ok), false (cancel button) or null (closed)
+export function confirmBox({ title, text, ok = 'Delete', danger = true, cancel }) {
   return new Promise(res => {
     const s = sheet({
       title, body: `<p class="muted" style="margin:0">${esc(text)}</p>`,
-      foot: `<button class="btn" data-x>Cancel</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${esc(ok)}</button>`,
-      onClose: v => res(!!v),
+      foot: `<button class="btn" ${cancel ? 'data-no' : 'data-x'}>${esc(cancel || 'Cancel')}</button><button class="btn ${danger ? 'danger' : 'primary'}" data-ok>${esc(ok)}</button>`,
+      onClose: v => res(cancel ? (v === true ? true : v === false ? false : null) : !!v),
     });
     s.el.querySelector('[data-ok]').onclick = () => s.close(true);
+    s.el.querySelector('[data-no]')?.addEventListener('click', () => s.close(false));
   });
 }
 

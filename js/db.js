@@ -50,7 +50,7 @@ const emit = () => listeners.forEach(f => f());
 // ---- sync tracking: which rows changed on this device since the last cloud push ----
 // '__kv:family' / '__kv:catalog' stand for those settings. Deleted items stay in the
 // dirty list so the cloud learns about the delete.
-export const SYNC_KV = ['family', 'catalog'];
+export const SYNC_KV = ['family', 'catalog', 'shop'];
 const LS_DIRTY = 'mrs-dirty', LS_KVTS = 'mrs-kvts';
 const readLS = (k, d) => { try { return JSON.parse(localStorage.getItem(k)) ?? d; } catch { return d; } };
 export const dirtyMap = () => readLS(LS_DIRTY, {});           // { id: time it changed }
