@@ -13,6 +13,7 @@ A personal parts and price reference app for M.R. & Sons Vehicle Parts. It runs 
 - **Everything is editable in the app (no code):** Settings → Categories & groups (add, rename, photo, move, reorder, delete with "move models to…"), Brands, Conditions, Shop words. Settings → Reset categories & lists brings back the original setup. **Help** in Settings explains every task step by step.
 - **Search** (Ctrl+K or `/` on PC): it ignores spaces and case, allows one typo, and understands shop and Malay words (laibar, tayar, enjin, kabin, ekzos…).
 - **Cloud sync (PC ↔ phone):** your own free, private Supabase project. Settings → Set up cloud sync walks through it (5 steps, with a Copy setup code button). Works offline first; changes upload in a few seconds and the other device gets them within a minute. Newest change wins. Phone setup = one link from the PC. Logic in `js/cloud.js`.
+- **Price tools** (sidebar / Home): **What should I quote?** (start-at and lowest price with the reasons, copy for WhatsApp), **Compare** 2–4 models side by side, **Practice cards** (guess the price; missed ones come back more), **Price watch** (price changes, family gaps, sales that don't match, old prices). Logic in `js/tools.js` and `suggestQuote()` in `js/prices.js`.
 - **Backup:** Settings → Save a backup file / Restore. The file includes photos.
 - Dark theme (matches the website), light theme, or auto.
 
@@ -24,6 +25,7 @@ A personal parts and price reference app for M.R. & Sons Vehicle Parts. It runs 
 | `js/app.js` | Screens, forms, router, backup |
 | `js/data.js` | The *starting* categories, groups, brands, website engines, search words |
 | `js/catalog.js` | The user's editable copy of categories / groups / brands / conditions / shop words (kv `catalog`) |
+| `js/tools.js` | Price tools: quote helper, compare, practice cards, price watch |
 | `js/ask.js` | The Ask box (rule-based, offline) |
 | `js/db.js` | Local storage (IndexedDB `mrsPartsBook`: items, photos, kv) and the list of changes waiting to upload |
 | `js/cloud.js` | Supabase login + sync (plain REST, no library) and the one-time setup SQL |
@@ -46,4 +48,4 @@ Prices, sales and your photos are stored in the browser on each device and, if y
 
 ## Next phases
 2. ~~Supabase login + sync, hosting~~ — done in v1.3.
-3. More price tools: compare models side by side, "what should I quote?", practice cards.
+3. ~~Price tools: compare, what to quote, practice cards, price watch~~ — done in v1.4.

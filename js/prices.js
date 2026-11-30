@@ -40,6 +40,27 @@ export const needsPrice = it => !priceOf(it);
 
 export const soldStats = it => range((it.sales || []).map(s => s.amount));
 
+export const midOf = p => (p.min + p.max) / 2;
+
+// other priced models in the same category, same brand first
+export function similarTo(it, all, n = 6) {
+  return all.filter(o => o.id !== it.id && o.cat === it.cat && priceOf(o))
+    .sort((a, b) => (b.brand === it.brand) - (a.brand === it.brand) || (b.status !== 'sold') - (a.status !== 'sold') || (b.updatedAt || 0) - (a.updatedAt || 0))
+    .slice(0, n);
+}
+
+// "What should I quote?" — a simple, explainable rule:
+//   start at the top of your range (or what it usually sold for, if that is higher)
+//   don't go below the bottom of your range (or the lowest sale, if there is no price)
+export function suggestQuote(it, all) {
+  const p = priceOf(it), s = soldStats(it), sims = similarTo(it, all);
+  const simR = range(sims.map(o => midOf(priceOf(o))));
+  let start = null, floor = null;
+  if (p) { start = p.max; floor = p.min; if (s && s.mid > p.max) start = Math.round(s.mid); }
+  else if (s) { start = s.max; floor = s.min; }
+  return { p, s, sims, simR, start, floor };
+}
+
 // Old data (walk-in / workshop / lowest + family quotes) -> the simple range.
 export function migrate(it) {
   let changed = false;

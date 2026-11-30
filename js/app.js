@@ -4,11 +4,12 @@ import * as db from './db.js';
 import { icon } from './icons.js';
 import { $, $$, esc, toast, sheet, confirmBox, imgTag, hydrate, importPhoto, pickFiles, lightbox, countUp, avatar, fmtDate, today, forgetPhoto, setPhotoFetcher } from './ui.js';
 import * as cloud from './cloud.js';
+import { initTools, toolCards, renderTools, renderCompare, renderQuote, renderPractice, renderWatch } from './tools.js';
 import { money, num, range, priceOf, priceText, needsPrice, soldStats, migrate } from './prices.js';
 import { search, highlight, norm } from './search.js';
 import { answer } from './ask.js';
 
-const VERSION = '1.3.0';
+const VERSION = '1.4.0';
 const view = $('#view');
 const ui = {
   group: 'all',
@@ -67,6 +68,7 @@ function shell(route) {
     <a class="nav-link ${on('home')}" href="#/">${icon('home', 18)}Home</a>
     <a class="nav-link ${route === 'cats' && !g ? 'on' : ''}" href="#/cats">${icon('grid', 18)}All categories<span class="count">${C.categories.length}</span></a>
     <a class="nav-link ${on('check')}" href="#/check">${icon('tag', 18)}No price yet<span class="count">${n}</span></a>
+    <a class="nav-link ${on('tools')}" href="#/tools">${icon('trend', 18)}Price tools</a>
     <a class="nav-link ${on('sales')}" href="#/sales">${icon('cash', 18)}Sales log</a>
     <button class="nav-link ask-link" data-act="ask">${icon('chat', 18)}Ask<span class="count gold">New</span></button>
     <div class="nav-label">Groups</div>
@@ -81,7 +83,7 @@ function shell(route) {
     <a class="tab ${on('cats')}" href="#/cats">${icon('grid', 22)}Parts</a>
     <button class="tab add" data-act="add"><span class="fab">${icon('plus', 24)}</span></button>
     <button class="tab" data-act="ask">${icon('chat', 22)}Ask</button>
-    <a class="tab ${['settings', 'sales', 'manage', 'help', 'check'].includes(route) ? 'on' : ''}" href="#/settings">${icon('more', 22)}More</a>`;
+    <a class="tab ${['settings', 'sales', 'manage', 'help', 'check', 'tools'].includes(route) ? 'on' : ''}" href="#/settings">${icon('more', 22)}More</a>`;
 }
 
 function topbar({ title, back } = {}) {
@@ -171,6 +173,8 @@ function renderHome() {
       <a class="stat spot" href="#/check"><div class="lbl">${icon('chat', 16)}No price yet</div><div class="val tnum" data-count="${chk}">0</div><div class="sub">${chk ? 'ask the family' : 'everything priced'}</div></a>
       <a class="stat spot" href="#/sales"><div class="lbl">${icon('trend', 16)}Sold this month</div><div class="val tnum" data-count="${ms.total}" data-fmt="rm">RM 0</div><div class="sub">${ms.n} sale${ms.n === 1 ? '' : 's'} logged</div></a>
     </div>
+
+    <div class="section" style="--i:2"><div class="section-h"><h2>Price tools</h2><a class="link" href="#/tools">Open ${icon('right', 16)}</a></div>${toolCards(true)}</div>
 
     ${recent.length ? `<div class="section" style="--i:2"><div class="section-h"><h2>Recently updated</h2></div>
       <div class="rail">${recent.map((it, i) => itemCard(it, i)).join('')}</div></div>` : ''}
@@ -309,6 +313,7 @@ function renderItem(id) {
             : `<div class="bigprice none">No price yet</div>`}
             ${bar}
             <div class="insight">${icon('info', 18)}<div>${insightTxt}</div></div>
+            <div class="p-tools"><a class="btn sm" href="#/quote?id=${it.id}">${icon('target', 15)}What to quote</a><button class="btn sm" data-tool="cmp-item" data-id="${it.id}">${icon('compare', 15)}Compare</button></div>
           </div>
         </div>
 
@@ -425,6 +430,7 @@ async function renderSettings() {
           <button class="set-row" data-list="words"><div class="sx"><b>Shop words</b><span>Your own words for search &amp; Ask (e.g. kepala → cabin) · ${Object.keys(C.words).length} added</span></div>${icon('right', 18)}</button></div>
         <div class="panel">
           <a class="set-row" href="#/check"><div class="sx"><b>No price yet</b><span>${items().filter(needsPrice).length} models waiting for a price</span></div>${icon('right', 18)}</a>
+          <a class="set-row" href="#/tools"><div class="sx"><b>Price tools</b><span>What to quote, compare, practice cards, price watch</span></div>${icon('right', 18)}</a>
           <a class="set-row" href="#/sales"><div class="sx"><b>Sales log</b><span>Every sale you logged, by month</span></div>${icon('right', 18)}</a>
           <a class="set-row" href="#/help"><div class="sx"><b>Help — how to do things</b><span>Step-by-step for everything in the app</span></div>${icon('right', 18)}</a></div>
       </div>
@@ -893,6 +899,7 @@ function renderHelp() {
     ['search', 'Search', `Tap the search icon (or press <b>Ctrl K</b> on PC). Type any part of a name, code, brand or truck model — small typos are fine.`],
     ['users', 'Family names', `Settings → <b>Family</b>. Change “Brother 1 / Brother 2” to real names, or add more people. These are the names you tap when setting a price.`],
     ['download', 'Backup & moving to a new device', `Settings → <b>Save a backup file</b> saves everything (models, photos, prices, your categories and lists) into one file. On another PC or phone open the app and use <b>Restore from backup</b>. Even with cloud sync on, save a backup once a month — it is your own copy.`],
+    ['trend', 'Price tools — learn the market', `Open <b>Price tools</b> (sidebar, Home, or Settings on the phone).<br><br><b>What should I quote?</b> When a customer asks for a part, pick it. You get <b>Start at</b> (the top of your price, or what it usually sold for if that is higher) and <b>Don't go below</b> (the bottom of your price), plus why: who gave the price and when, what it really sold for, and similar models. <b>Copy for WhatsApp</b> copies a ready message. It warns you when a price is more than 6 months old.<br><br><b>Compare:</b> on any model tap <b>Compare</b>, then add up to 3 more. Cheapest is green, highest is gold.<br><br><b>Practice cards:</b> guess the price of a part, then see the real one. 3 points inside the price, 2 within 10%, 1 within 25%. Parts you miss come back more often.<br><br><b>Price watch:</b> prices that went up or down, ranges where the family differ a lot, sales that don't match your price, and prices to check again.<br><br>All of these only use the prices and sales you saved — the more you add, the better they get.`],
     ['cloud', 'Cloud sync — PC and phone together', `<b>Set up (once, on the PC):</b> Settings → <b>Set up cloud sync</b> and follow the 5 steps. Your data goes to your own free Supabase project; only you can sign in.<br><br><b>Phone:</b> on the PC open Settings → <b>Cloud settings</b> → <b>Copy phone setup link</b>, send it to yourself, open it on the phone and sign in with the same email and password. Then in the phone's browser menu tap <b>Add to Home screen</b> (Chrome) or <b>Share → Add to Home Screen</b> (Safari).<br><br><b>Every day:</b> nothing to do. Changes upload by themselves within a few seconds, and the other device picks them up within a minute or when you open the app. The cloud icon next to Settings shows green = up to date, gold = syncing, red = problem. No internet? Keep working — it syncs when you are back online.<br><br><b>Same model changed on both?</b> The newest change wins.<br><b>Problem?</b> Settings → Cloud sync shows the reason. "Wrong email or password" → sign in again. "The table is missing" → run the setup code again (step 2). Free Supabase projects pause after a week with no use — open supabase.com and press <b>Restore</b>, your data is safe.`],
     ['sun', 'Light or dark', `Tap the sun/moon icon, or Settings → <b>Theme</b>.`],
     ['alert', 'Something looks wrong', `Close and reopen the app first. If categories got messed up, Settings → <b>Reset categories &amp; lists</b> brings back the original 38 (your models are kept). Your data is only lost if you use <b>Erase everything</b> or clear the browser's data — so keep a backup.`],
@@ -1177,7 +1184,7 @@ function parse() {
 }
 async function draw() {
   const { a, b, qs } = parse();
-  shell(a === 'c' ? 'cats' : a === 'i' ? 'cats' : a);
+  shell(a === 'c' ? 'cats' : a === 'i' ? 'cats' : ['compare', 'quote', 'practice', 'watch'].includes(a) ? 'tools' : a);
   if (a === 'home') renderHome();
   else if (a === 'cats') renderCats(qs.get('g'));
   else if (a === 'c') renderCategory(b);
@@ -1187,6 +1194,11 @@ async function draw() {
   else if (a === 'settings') await renderSettings();
   else if (a === 'manage') renderManage();
   else if (a === 'help') renderHelp();
+  else if (a === 'tools') renderTools();
+  else if (a === 'compare') renderCompare(qs);
+  else if (a === 'quote') renderQuote(qs);
+  else if (a === 'practice') renderPractice();
+  else if (a === 'watch') renderWatch();
   else if (a === 'connect') { connectFromLink(qs); return; }
   else renderMissing();
   hydrate(view);
@@ -1225,6 +1237,7 @@ function renderKeep() {
   db.onChange(() => renderKeep());
   setPhotoFetcher(cloud.fetchPhoto);
   cloud.onStatus(updateSyncUI);
+  initTools({ view, topbar, thumbOf, allIt, getItem: db.getItem, whoText, copyText, renderKeep });
   cloud.initCloud({
     onRemoteChange: async () => { // the other device changed something
       family = await db.getKV('family', family);
