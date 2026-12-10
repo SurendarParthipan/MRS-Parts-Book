@@ -9,8 +9,9 @@ import { initTools, brainStats, toolCards, renderTools, renderPriceList, renderW
 import { money, num, range, priceOf, priceText, needsPrice, soldStats, migrate } from './prices.js';
 import { search, highlight, norm } from './search.js';
 import { answer } from './ask.js';
+import { startNetworkBg } from './bg.js';
 
-const VERSION = '2.1.0';
+const VERSION = '2.2.0';
 const view = $('#view');
 const ui = {
   group: 'all',
@@ -1355,6 +1356,7 @@ function renderKeep() {
 
 // ============================================================ start
 (async function start() {
+  startNetworkBg();
   await db.loadItems();
   await loadCatalog();
   family = await db.getKV('family', family);
