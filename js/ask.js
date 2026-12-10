@@ -63,7 +63,7 @@ function amountFilter(q) {
   return null;
 }
 
-const EXAMPLES = ['Price of GE13', 'Quote GE13', 'Compare GE13 and GH13', 'Hino engines', 'No price yet', 'What fits CD48?', 'Sold this month', 'Engines under 5000', 'Most expensive engine', 'Practice'];
+const EXAMPLES = ['Price of GE13', 'Quote GE13', 'Compare GE13 and GH13', 'Hino engines', 'No price yet', 'What fits CD48?', 'Sold this month', 'Engines under 5000', 'Most expensive engine'];
 
 export function answer(raw, all) {
   const q = norm(raw);
@@ -78,9 +78,6 @@ export function answer(raw, all) {
   }
 
   // ---- price tools ----
-  if (has(q, /\b(practi[cs]e|quiz|test me|latih|flash ?cards?)\b/)) {
-    return { text: `<b>Practice cards</b> show you a part — you guess the price, then see the real one. Parts you miss come back more often.`, more: { href: '#/practice', label: 'Open practice cards' } };
-  }
   if (has(q, /\b(price watch|price changes?|prices? changed|went up|went down|naik|turun|old prices?|outdated|check again|disagree)\b/)) {
     return { text: `<b>Price watch</b> shows prices that went up or down, ranges where the family differ a lot, sales that don't match your price, and prices you haven't checked for a while.`, more: { href: '#/watch', label: 'Open price watch' } };
   }

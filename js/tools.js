@@ -1,4 +1,4 @@
-// Price tools (phase 3): What to quote, Compare, Practice cards, Price watch.
+// Price tools: What to quote, Compare, Price watch.
 // Everything is worked out from the user's own prices, history and sales —
 // free, offline, no AI.
 import { C } from './catalog.js';
@@ -28,16 +28,13 @@ const row = (it, right = '', extra = '') => `<a class="row" href="#/i/${it.id}">
 const hist = it => [...(it.history || [])].sort((a, b) => (a.date || '').localeCompare(b.date || '') || (a.createdAt || 0) - (b.createdAt || 0));
 
 // ============================================================ hub
-const best = () => { try { return JSON.parse(localStorage.getItem('mrs-practice') || '{}').best || null; } catch { return null; } };
 
 export function toolCards(compact = false) {
   const pr = priced();
   const stale = pr.filter(i => daysSince(priceOf(i).date) > STALE).length;
-  const b = best();
   const cards = [
     ['quote', 'target', 'What should I quote?', 'A customer asks for a part — see your price, what it really sold for and similar parts, with a starting price.', `${pr.length} model${pr.length === 1 ? '' : 's'} with a price`],
     ['compare', 'compare', 'Compare models', 'Put 2 to 4 models side by side — price, brand, condition and what they fit.', compareIds().length ? `${compareIds().length} picked` : 'Pick any models'],
-    ['practice', 'cards', 'Practice cards', 'See a part, guess its price, learn the answer. A few minutes a day and you will know the market.', b ? `Best score ${b.pct}%` : `${pr.length} card${pr.length === 1 ? '' : 's'} ready`],
     ['watch', 'clock', 'Price watch', 'Prices that went up or down, prices to check again, and where the family gave different prices.', stale ? `${stale} to check again` : 'Nothing old to check'],
   ];
   return `<div class="tool-grid ${compact ? 'compact' : ''}">${cards.map(([r, ic, t, d, s], i) => `<a class="tool spot" href="#/${r}" style="--i:${i}">
@@ -253,140 +250,6 @@ function quotePicker() {
   if (matchMedia('(pointer: fine)').matches) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
 }
 
-// ============================================================ practice cards
-const PKEY = 'mrs-practice';
-const pstore = () => { try { return JSON.parse(localStorage.getItem(PKEY)) || {}; } catch { return {}; } };
-const psave = d => localStorage.setItem(PKEY, JSON.stringify(d));
-let P = null;           // the round in progress
-let pScope = 'all';     // 'all' | group id | 'missed'
-
-function pool(scope) {
-  const st = pstore().cards || {};
-  return X.allIt().filter(i => priceOf(i) && (scope === 'all' || scope === 'missed' ? true : C.byId[i.cat]?.group === scope))
-    .filter(i => scope !== 'missed' || (st[i.id] && st[i.id].miss > 0));
-}
-function weightedPick(list, k) {
-  const st = pstore().cards || {};
-  const w = i => { const c = st[i.id]; return !c ? 3 : 1 + 3 * (c.miss / Math.max(1, c.n)) + (daysSince(c.last) > 7 ? 1 : 0); };
-  const bag = list.map(i => ({ i, w: w(i) })), out = [];
-  while (out.length < k && bag.length) {
-    let r = Math.random() * bag.reduce((a, b) => a + b.w, 0), j = 0;
-    while ((r -= bag[j].w) > 0 && j < bag.length - 1) j++;
-    out.push(bag.splice(j, 1)[0].i.id);
-  }
-  return out;
-}
-function grade(g, p) {
-  if (g == null) return { pts: 0, t: 'Skipped', cls: 'bad', off: null };
-  const off = g < p.min ? p.min - g : g > p.max ? g - p.max : 0;
-  const r = off / midOf(p);
-  if (!off) return { pts: 3, t: 'Spot on!', cls: 'ok', off };
-  if (r <= 0.1) return { pts: 2, t: 'Very close', cls: 'ok', off };
-  if (r <= 0.25) return { pts: 1, t: 'Close', cls: 'mid', off };
-  return { pts: 0, t: g < p.min ? 'Too low' : 'Too high', cls: 'bad', off };
-}
-function startRound(ids) {
-  if (ids.length < 1) return toast('Nothing to practise here yet');
-  P = { ids, i: 0, ans: [], typed: '', shown: false };
-  X.renderKeep();
-}
-
-export function renderPractice() {
-  X.topbar({ title: 'Practice cards', back: '#/tools' });
-  if (!P) return practiceStart();
-  if (P.i >= P.ids.length) return practiceDone();
-  const it = X.getItem(P.ids[P.i]);
-  if (!it || !priceOf(it)) { P.ids.splice(P.i, 1); return renderPractice(); }
-  const p = priceOf(it), a = P.shown ? P.ans[P.i] : null;
-  const score = P.ans.reduce((x, y) => x + y.pts, 0);
-  const s = soldStats(it);
-  X.view.innerHTML = `<div class="enter practice">
-    <div class="p-top" style="--i:0"><span>Card <b>${P.i + 1}</b> of ${P.ids.length}</span><div class="p-bar"><i style="width:${(P.i / P.ids.length) * 100}%"></i></div><span><b>${score}</b> pt${score === 1 ? "" : "s"}</span>
-      <button class="btn sm ghost" data-tool="p-quit">${icon('close', 15)}Stop</button></div>
-    <div class="pcard" style="--i:1">
-      <div class="pc-img">${X.thumbOf(it, { thumb: false })}</div>
-      <div class="pc-b">
-        <div class="eyebrow">${icon(C.group(C.byId[it.cat]?.group).icon, 14)}${esc(catName(it))}${it.brand ? ' · ' + esc(it.brand) : ''}</div>
-        <h2>${esc(it.name)}</h2>
-        <p>${esc([it.code && it.code !== it.name ? it.code : '', it.fits ? 'Fits ' + it.fits : '', it.spec, it.condition].filter(Boolean).join(' · ') || ' ')}</p>
-        ${!a ? `<form class="p-form" data-pform>
-            <label for="p-g">What does it sell for?</label>
-            <div class="money-in big"><input class="input" id="p-g" inputmode="decimal" placeholder="Your guess" value="${esc(P.typed)}" autocomplete="off" enterkeyhint="done"></div>
-            <div class="p-btns"><button class="btn primary" type="submit">${icon('check', 17)}Check</button><button class="btn ghost" type="button" data-tool="p-skip">I don't know — show me</button></div>
-          </form>`
-        : `<div class="p-res ${a.cls}"><div class="p-res-h"><b>${a.t}</b>${a.pts ? `<span>+${a.pts} pt${a.pts > 1 ? 's' : ''}</span>` : ''}</div>
-            <div class="p-res-b">${a.g != null ? `You said <b>${money(a.g)}</b>. ` : ''}The price is <b class="tnum">${priceText(p)}</b>${p.who?.length ? ` (from ${esc(X.whoText(p.who))})` : ''}.
-            ${a.off ? `<br>You were ${money(a.off)} ${a.g < p.min ? 'too low' : 'too high'}.` : ''}${s ? `<br>It sold ${s.n}×, usually for ${money(s.mid)}.` : ''}</div></div>
-          <button class="btn primary block" data-tool="p-next" autofocus>${P.i + 1 < P.ids.length ? `Next card ${icon('right', 17)}` : `See my score ${icon('right', 17)}`}</button>`}
-      </div>
-    </div>
-  </div>`;
-  const inp = $('#p-g', X.view);
-  if (inp) {
-    inp.oninput = () => { P.typed = inp.value; };
-    if (matchMedia('(pointer: fine)').matches) inp.focus();
-    $('[data-pform]', X.view).onsubmit = e => { e.preventDefault(); answerCard(num(inp.value)); };
-  } else $('[data-tool="p-next"]', X.view)?.focus();
-}
-
-function answerCard(g) {
-  const it = X.getItem(P.ids[P.i]);
-  if (g == null && P.typed.trim()) return toast('Type a number, like 1500');
-  const r = { id: it.id, g, ...grade(g, priceOf(it)) };
-  P.ans[P.i] = r; P.shown = true; P.typed = '';
-  const d = pstore(); d.cards ||= {};
-  const c = (d.cards[it.id] ||= { n: 0, miss: 0 });
-  c.n++; if (r.pts < 2) c.miss++; else c.miss = Math.max(0, c.miss - 1);
-  c.last = new Date().toISOString().slice(0, 10);
-  psave(d);
-  X.renderKeep();
-}
-
-function practiceStart() {
-  const groups = C.groups.map(g => ({ g, n: pool(g.id).length })).filter(x => x.n);
-  const all = pool('all').length, missed = pool('missed').length;
-  if (!['all', 'missed'].includes(pScope) && !groups.some(x => x.g.id === pScope)) pScope = 'all';
-  const n = pool(pScope).length;
-  const b = best();
-  X.view.innerHTML = `<div class="enter">
-    ${head('cards', 'Price tools', 'Practice cards', 'You see a part, you guess what it sells for, then you see the real price. Parts you get wrong come back more often.')}
-    ${all < 3 ? `<div style="--i:1">${empty('cards', 'Set a few prices first', `Practice uses your own prices. You have ${all} priced model${all === 1 ? '' : 's'} — set at least 3.`, `<a class="btn primary" href="#/check">${icon('tag', 17)}Go to No price yet</a>`)}</div>` : `
-    <div class="panel p-start" style="--i:1"><div class="panel-b">
-      <div class="lbl">What to practise</div>
-      <div class="chips">
-        <button class="chip ${pScope === 'all' ? 'on' : ''}" data-tool="p-scope" data-v="all">Everything <span class="n">${all}</span></button>
-        ${groups.map(({ g, n }) => `<button class="chip ${pScope === g.id ? 'on' : ''}" data-tool="p-scope" data-v="${g.id}">${icon(g.icon, 15)}${esc(g.name)} <span class="n">${n}</span></button>`).join('')}
-        ${missed ? `<button class="chip ${pScope === 'missed' ? 'on' : ''}" data-tool="p-scope" data-v="missed">${icon('alert', 15)}Ones I got wrong <span class="n">${missed}</span></button>` : ''}
-      </div>
-      <button class="btn primary lg block" data-tool="p-go" style="margin-top:18px">${icon('cards', 19)}Start ${Math.min(10, n)} card${Math.min(10, n) === 1 ? '' : 's'}</button>
-      <div class="p-rules"><span><b>3 pts</b> inside the price</span><span><b>2 pts</b> within 10%</span><span><b>1 pt</b> within 25%</span></div>
-      ${b ? `<div class="faint" style="font-size:12.5px;margin-top:10px;text-align:center">Best score so far: <b>${b.pct}%</b> on ${fmtDate(b.date)}</div>` : ''}
-    </div></div>`}
-  </div>`;
-}
-
-function practiceDone() {
-  const max = P.ids.length * 3, got = P.ans.reduce((a, r) => a + (r?.pts || 0), 0);
-  const p100 = Math.round((got / max) * 100);
-  const d = pstore();
-  const newBest = !d.best || p100 > d.best.pct;
-  if (newBest && !P.saved) { d.best = { pct: p100, date: new Date().toISOString().slice(0, 10) }; psave(d); }
-  P.saved = true;
-  const missed = P.ans.filter(r => r && r.pts < 2).map(r => r.id);
-  const msg = p100 >= 80 ? 'You know these prices well.' : p100 >= 50 ? 'Getting there — practise the ones you missed.' : 'Keep going — a few rounds a day and these will stick.';
-  X.view.innerHTML = `<div class="enter">
-    <div class="p-done" style="--i:0">
-      <div class="ring" style="--p:${p100}"><b class="tnum">${p100}%</b><span>${got} / ${max} pts</span></div>
-      <div><div class="eyebrow">${icon('star', 14)}${newBest ? 'New best score!' : 'Round finished'}</div><h1>${msg}</h1>
-        <div class="p-btns">${missed.length ? `<button class="btn primary" data-tool="p-missed" data-ids="${missed.join(',')}">${icon('alert', 16)}Practise ${missed.length === 1 ? "the one" : "the " + missed.length} I missed</button>` : ''}
-          <button class="btn ${missed.length ? '' : 'primary'}" data-tool="p-again">${icon('sync', 16)}New round</button><a class="btn ghost" href="#/tools">Done</a></div></div>
-    </div>
-    <div class="section" style="--i:1"><div class="section-h"><h2>Your answers</h2></div>
-      <div class="rows">${P.ans.map(r => { const it = r && X.getItem(r.id); if (!it) return ''; const p = priceOf(it);
-        return row(it, `<div class="rp tnum">${p ? priceText(p) : '—'}<small><span class="pill ${r.cls}">${r.t}</span></small></div>`, `${r.g != null ? 'You said ' + money(r.g) : 'Skipped'} · ${esc(catName(it))}`); }).join('')}</div></div>
-  </div>`;
-}
-
 // ============================================================ price watch
 let wDays = 180;
 export function priceMoves() {
@@ -438,6 +301,20 @@ export function renderWatch() {
   </div>`;
 }
 
+// ============================================================ numbers for the home "brain" panel
+export function brainStats() {
+  const pr = priced();
+  const week = Date.now() - 7 * 864e5;
+  return {
+    stale: pr.filter(i => daysSince(priceOf(i).date) > STALE).length,
+    differ: pr.filter(i => { const p = priceOf(i); return p.max > p.min && (p.max - p.min) / p.min >= 0.1; }).length,
+    offSale: pr.filter(i => { const p = priceOf(i), s = soldStats(i); return s && (s.mid < p.min * 0.97 || s.mid > p.max * 1.03); }).length,
+    moved: priceMoves().filter(m => (m.b.createdAt || new Date(m.b.date || 0).getTime()) > week).length,
+    stockValue: pr.reduce((t, i) => t + midOf(priceOf(i)), 0),
+    pricedN: pr.length,
+  };
+}
+
 // ============================================================ clicks
 document.addEventListener('click', async e => {
   const t = e.target.closest('[data-tool]');
@@ -459,13 +336,6 @@ document.addEventListener('click', async e => {
       toast('Copied — paste it in WhatsApp');
       break;
     }
-    case 'p-scope': pScope = d.v; X.renderKeep(); break;
-    case 'p-go': startRound(weightedPick(pool(pScope), 10)); break;
-    case 'p-again': startRound(weightedPick(pool(pScope), 10)); break;
-    case 'p-missed': startRound(d.ids.split(',').sort(() => Math.random() - 0.5)); break;
-    case 'p-skip': answerCard(null); break;
-    case 'p-next': P.i++; P.shown = false; X.renderKeep(); scrollTo(0, 0); break;
-    case 'p-quit': P = null; X.renderKeep(); break;
     case 'w-days': wDays = +d.v; X.renderKeep(); break;
     case 'w-jump': document.getElementById(d.to)?.scrollIntoView({ behavior: 'smooth', block: 'start' }); break;
   }

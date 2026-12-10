@@ -5,12 +5,12 @@ import { icon } from './icons.js';
 import { $, $$, esc, toast, sheet, confirmBox, imgTag, hydrate, importPhoto, pickFiles, lightbox, countUp, avatar, fmtDate, today, forgetPhoto, setPhotoFetcher } from './ui.js';
 import * as cloud from './cloud.js';
 import { initQuick, openQuick, openShare, wireMic, canListen } from './quick.js';
-import { initTools, toolCards, renderTools, renderCompare, renderQuote, renderPractice, renderWatch } from './tools.js';
+import { initTools, brainStats, toolCards, renderTools, renderCompare, renderQuote, renderWatch } from './tools.js';
 import { money, num, range, priceOf, priceText, needsPrice, soldStats, migrate } from './prices.js';
 import { search, highlight, norm } from './search.js';
 import { answer } from './ask.js';
 
-const VERSION = '1.5.0';
+const VERSION = '2.0.0';
 const view = $('#view');
 const ui = {
   group: 'all',
@@ -152,45 +152,158 @@ function hello() {
   return h < 12 ? 'Good morning' : h < 17 ? 'Good afternoon' : 'Good evening';
 }
 
+// ---------- home = command centre ("parts brain")
+const CMDS = [
+  ['add', 'plus', 'Add a model', { act: 'add' }],
+  ['quick', 'camera', 'Quick capture — photo, voice, price', { act: 'quick' }],
+  ['ask', 'chat', 'Open the Ask chat', { act: 'ask' }],
+  ['quote', 'target', 'What should I quote?', { href: '#/quote' }],
+  ['compare', 'compare', 'Compare models', { href: '#/compare' }],
+  ['watch', 'clock', 'Price watch', { href: '#/watch' }],
+  ['check', 'tag', 'Models with no price', { href: '#/check' }],
+  ['parts', 'grid', 'All categories', { href: '#/cats' }],
+  ['sales', 'cash', 'Sales log', { href: '#/sales' }],
+  ['sync', 'sync', 'Sync now', { act: 'cloudsync' }],
+  ['settings', 'settings', 'Settings', { href: '#/settings' }],
+  ['theme', 'sun', 'Switch light / dark', { act: 'theme' }],
+  ['help', 'info', 'Help', { href: '#/help' }],
+];
+const cmdBtn = ([k, ic, t, o]) => `<${o.href ? `a href="${o.href}"` : `button data-act="${o.act}"`} class="cmd-i">${icon(ic, 16)}<b>/${k}</b><span>${t}</span>${icon('right', 15)}</${o.href ? 'a' : 'button'}>`;
+const cmdState = { q: '', out: '' };
+const stamp = () => new Date().toLocaleTimeString('en-GB', { hour: '2-digit', minute: '2-digit' });
+
+function brainAlerts(all) {
+  const b = brainStats(), x = syncText(), out = [];
+  const add = (tone, ic, t, s, href) => out.push({ tone, ic, t, s, href });
+  if (x.cls === 'bad' || x.cls === 'warn') add(x.cls === 'bad' ? 'red' : 'amber', 'cloudoff', x.t, x.d || 'Open cloud settings', '#/settings');
+  const np = all.filter(needsPrice).length;
+  if (np) add('amber', 'tag', `${plural(np, 'model')} with no price`, 'Ask the family and fill them in', '#/check');
+  if (b.stale) add('amber', 'clock', `${plural(b.stale, 'price')} older than 6 months`, 'Check again — the market moves', '#/watch');
+  if (b.differ) add('violet', 'users', `Family differ on ${plural(b.differ, 'model')}`, 'Gap of 10% or more between prices', '#/watch');
+  if (b.offSale) add('violet', 'cash', `${plural(b.offSale, 'sale')} outside your price`, 'Maybe the price needs changing', '#/watch');
+  if (b.moved) add('cyan', 'trend', `${plural(b.moved, 'price')} changed this week`, 'See what went up or down', '#/watch');
+  const nph = all.filter(i => !(i.photos || []).length).length;
+  if (nph) add('cyan', 'image', `${plural(nph, 'model')} without a photo`, 'Snap them with Quick capture', null);
+  return out;
+}
+
+function catTile(c, i) {
+  const list = inCat(c.id), n = list.length, pr = list.filter(x => priceOf(x)).length;
+  const pc = n ? Math.round((pr / n) * 100) : 0;
+  return `<a class="cm spot ${n ? '' : 'none'}" href="#/c/${c.id}" style="--i:${i}" title="${esc(c.desc || c.name)}">
+    <span class="cm-no">${String(c.n).padStart(2, '0')}</span>
+    <span class="cm-ph">${catPhoto(c) ? imgTag(catPhoto(c)) : icon(C.group(c.group).icon, 18)}</span>
+    <span class="cm-t"><b>${esc(c.name)}</b><small>${n ? `${n} model${n === 1 ? '' : 's'} · ${pc}% priced` : 'empty'}</small></span>
+    <span class="cm-bar"><i style="width:${pc}%"></i></span>
+  </a>`;
+}
+
 function renderHome() {
   topbar();
   const all = items();
   const priced = all.filter(i => priceOf(i)).length;
   const pct = all.length ? Math.round((priced / all.length) * 100) : 0;
-  const chk = all.length - priced;
   const ms = monthSales();
+  const bs = brainStats();
+  const sx = syncText();
+  const alerts = brainAlerts(all);
   const recent = [...all].filter(i => i.source !== 'website' || i.updatedAt > i.createdAt + 1000).sort((a, b) => b.updatedAt - a.updatedAt).slice(0, 12);
   const cats = C.categories.filter(c => ui.group === 'all' || c.group === ui.group);
-  view.innerHTML = `<div class="enter">
+  const kpi = (ic, lbl, val, sub, href, cls = '') => `<${href ? `a href="${href}"` : 'div'} class="stat kpi spot ${cls}"><div class="lbl">${icon(ic, 14)}${lbl}</div><div class="val tnum">${val}</div><div class="sub">${sub}</div></${href ? 'a' : 'div'}>`;
+  view.innerHTML = `<div class="enter brain">
     <div class="ph" style="--i:0"><div class="ph-text">
-      <div class="eyebrow">${icon('star', 14)}${hello()} · ${new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}</div>
-      <h1>Your parts &amp; prices</h1>
-      <p>Every model, photo and price in one place. Tap a category to see what we stock and what it sells for.</p>
+      <div class="eyebrow"><span class="live-dot"></span>MRS://parts-brain <span class="faint">·</span> ${new Date().toLocaleDateString('en-GB', { weekday: 'short', day: 'numeric', month: 'short' })} <span class="faint">·</span> ${stamp()}</div>
+      <h1>${hello()}<span class="caret">_</span></h1>
+      <p>Everything about the business in one place — models, photos, prices, sales and what needs you today.</p>
     </div>
     <button class="btn lg" data-act="add">${icon('plus', 18)}Add a model</button><button class="btn primary lg" data-act="quick">${icon('camera', 18)}Quick capture</button></div>
 
-    <div class="stats" style="--i:1">
-      <div class="stat spot"><div class="lbl">${icon('box', 16)}Models</div><div class="val tnum" data-count="${all.length}">0</div><div class="sub">across ${C.categories.length} categories</div></div>
-      <div class="stat spot"><div class="lbl">${icon('tag', 16)}With a price</div><div class="val tnum">${priced}<span class="faint" style="font-size:20px"> / ${all.length}</span></div><div class="bar"><i style="width:${pct}%"></i></div></div>
-      <a class="stat spot" href="#/check"><div class="lbl">${icon('chat', 16)}No price yet</div><div class="val tnum" data-count="${chk}">0</div><div class="sub">${chk ? 'ask the family' : 'everything priced'}</div></a>
-      <a class="stat spot" href="#/sales"><div class="lbl">${icon('trend', 16)}Sold this month</div><div class="val tnum" data-count="${ms.total}" data-fmt="rm">RM 0</div><div class="sub">${ms.n} sale${ms.n === 1 ? '' : 's'} logged</div></a>
+    <div class="cmd" style="--i:1">
+      <label class="cmd-bar"><span class="cmd-pr">&gt;</span><input id="cmdq" placeholder="search a part, ask a question, or type / for commands" autocomplete="off" spellcheck="false" enterkeyhint="go" value="${esc(cmdState.q)}"><kbd>Enter</kbd></label>
+      <div class="cmd-out" id="cmdout"></div>
+      <div class="cmd-hints" id="cmdhints">${['Price of GE13', 'Hino engines', 'What to quote for 6D24', '/watch', '/quick', '/sync'].map(h => `<button class="chip" data-cmd="${esc(h)}">${esc(h)}</button>`).join('')}</div>
     </div>
 
-    <div class="section" style="--i:2"><div class="section-h"><h2>Price tools</h2><a class="link" href="#/tools">Open ${icon('right', 16)}</a></div>${toolCards(true)}</div>
-
-    ${recent.length ? `<div class="section" style="--i:2"><div class="section-h"><h2>Recently updated</h2></div>
-      <div class="rail">${recent.map((it, i) => itemCard(it, i)).join('')}</div></div>` : ''}
+    <div class="brain-grid" style="--i:2">
+      <div class="bp">
+        <div class="bp-h"><h2>Live stats</h2><span class="badge mono">${icon('cloud', 12)}${esc(sx.t)}</span></div>
+        <div class="kpis">
+          ${kpi('box', 'Models', `<span data-count="${all.length}">0</span>`, `in ${C.categories.length} categories`, '#/cats')}
+          ${kpi('tag', 'Priced', `${pct}<small>%</small>`, `${priced} of ${all.length}<span class="kbar"><i style="width:${pct}%"></i></span>`, '#/check', pct < 60 ? 'warn' : '')}
+          ${kpi('chat', 'No price', `<span data-count="${all.length - priced}">0</span>`, all.length - priced ? 'ask the family' : 'all priced', '#/check', all.length - priced ? 'warn' : '')}
+          ${kpi('clock', 'Old prices', bs.stale, 'older than 6 months', '#/watch', bs.stale ? 'warn' : '')}
+          ${kpi('trend', 'Sold this month', `<span data-count="${ms.total}" data-fmt="rm">RM 0</span>`, `${plural(ms.n, 'sale')} logged`, '#/sales')}
+          ${kpi('cash', 'Stock value', money(Math.round(bs.stockValue), { short: true }), `mid price of ${bs.pricedN} priced`, '#/cats')}
+        </div>
+      </div>
+      <div class="bp">
+        <div class="bp-h"><h2>Needs you</h2><span class="badge mono ${alerts.length ? 'gold' : 'green'}">${alerts.length || 'OK'}</span></div>
+        <div class="feed">${alerts.length ? alerts.map((a, i) => `<${a.href ? `a href="${a.href}"` : 'button data-act="quick"'} class="fd t-${a.tone}" style="--i:${i}">
+            <span class="fd-ic">${icon(a.ic, 16)}</span><span class="fd-t"><b>${esc(a.t)}</b><small>${esc(a.s)}</small></span>${icon('right', 15)}</${a.href ? 'a' : 'button'}>`).join('')
+          : `<div class="fd t-green"><span class="fd-ic">${icon('check', 16)}</span><span class="fd-t"><b>All clear</b><small>Nothing needs you right now</small></span></div>`}</div>
+      </div>
+    </div>
 
     <div class="section" style="--i:3">
-      <div class="section-h"><h2>Categories</h2><a class="link" href="#/cats">See all ${icon('right', 16)}</a></div>
-      <div class="chips scroll" style="margin-bottom:16px">
+      <div class="section-h"><h2>Category map</h2><span class="badge mono">${C.categories.length}</span><a class="link" href="#/cats">Photo view ${icon('right', 16)}</a></div>
+      <div class="chips scroll" style="margin-bottom:14px">
         <button class="chip ${ui.group === 'all' ? 'on' : ''}" data-group="all">All <span class="n">${C.categories.length}</span></button>
         ${C.groups.map(g => `<button class="chip ${ui.group === g.id ? 'on' : ''}" data-group="${g.id}">${icon(g.icon, 15)}${esc(g.name)}</button>`).join('')}
       </div>
-      <div class="cat-grid stagger">${cats.map(catCard).join('')}</div>
+      <div class="catmap stagger">${cats.map(catTile).join('')}</div>
     </div>
+
+    <div class="section" style="--i:4"><div class="section-h"><h2>Price tools</h2><a class="link" href="#/tools">Open ${icon('right', 16)}</a></div>${toolCards(true)}</div>
+
+    ${recent.length ? `<div class="section" style="--i:5"><div class="section-h"><h2>Recently updated</h2></div>
+      <div class="rail">${recent.map((it, i) => itemCard(it, i)).join('')}</div></div>` : ''}
   </div>`;
   countUp(view);
+  wireCmd();
+}
+
+function wireCmd() {
+  const inp = $('#cmdq', view), out = $('#cmdout', view);
+  if (!inp) return;
+  const show = html => { out.innerHTML = html; out.classList.toggle('on', !!html); $('#cmdhints', view).classList.toggle('hide', !!html); hydrate(out); };
+  const live = () => {
+    const q = inp.value.trim();
+    cmdState.q = inp.value;
+    if (!q) { cmdState.out = ''; return show(''); }
+    if (q.startsWith('/')) {
+      const k = norm(q.slice(1));
+      const list = [...CMDS.filter(c => c[0].startsWith(k)), ...CMDS.filter(c => k && !c[0].startsWith(k) && norm(c[2]).includes(k))];
+      return show(`<div class="cmd-g">commands</div>${list.length ? list.map(cmdBtn).join('') : `<div class="cmd-none">No command “${esc(q)}”. Type / to see them all.</div>`}`);
+    }
+    const r = search(q, allIt());
+    const res = (r.cats.length ? `<div class="cmd-g">categories</div>${r.cats.slice(0, 3).map(c => palCat(c, q)).join('')}` : '') +
+      (r.items.length ? `<div class="cmd-g">models <span>${r.items.length}</span></div>${r.items.slice(0, 6).map(i => palItem(i, q)).join('')}` : '');
+    show((cmdState.out || '') + (res || `<div class="cmd-none">No model matches “${esc(q)}” — press <kbd>Enter</kbd> to ask the brain.</div>`) +
+      `<button class="cmd-ask" data-cmdask>${icon('chat', 15)}Ask: “${esc(q)}”<kbd>Enter</kbd></button>`);
+  };
+  const ask = () => {
+    const q = inp.value.trim(); if (!q) return;
+    if (q.startsWith('/')) { $('.cmd-i', out)?.click(); return; }
+    let r;
+    try { r = answer(q, allIt()); } catch (err) { console.error(err); r = { text: 'Sorry, I could not answer that. Try asking it another way.' }; }
+    cmdState.out = `<div class="cmd-ans"><div class="cmd-g">answer · ${stamp()}</div>${askBubble(r)}</div>`;
+    live();
+  };
+  inp.oninput = () => { cmdState.out = ''; live(); };
+  inp.onkeydown = e => {
+    if (e.key === 'Enter') { e.preventDefault(); ask(); }
+    if (e.key === 'Escape') { inp.value = ''; cmdState.q = ''; cmdState.out = ''; show(''); inp.blur(); }
+  };
+  view.onclick = e => {
+    const h = e.target.closest('[data-cmd]');
+    if (h) { inp.value = h.dataset.cmd; cmdState.out = ''; inp.focus(); h.dataset.cmd.startsWith('/') ? live() : ask(); return; }
+    if (e.target.closest('[data-cmdask]')) { ask(); return; }
+    const c = e.target.closest('[data-ask]'); if (c && out.contains(c)) { inp.value = c.dataset.ask; ask(); return; }
+    const p = e.target.closest('.pal-i'); if (p && out.contains(p)) go(p.dataset.href);
+  };
+  if (cmdState.q) { live(); if (document.activeElement === document.body || cmdState.focus) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); } }
+  inp.onfocus = () => { cmdState.focus = true; };
+  inp.onblur = () => { cmdState.focus = false; };
 }
 
 function renderCats(g) {
@@ -433,7 +546,7 @@ async function renderSettings() {
           <button class="set-row" data-list="words"><div class="sx"><b>Shop words</b><span>Your own words for search &amp; Ask (e.g. kepala → cabin) · ${Object.keys(C.words).length} added</span></div>${icon('right', 18)}</button></div>
         <div class="panel">
           <a class="set-row" href="#/check"><div class="sx"><b>No price yet</b><span>${items().filter(needsPrice).length} models waiting for a price</span></div>${icon('right', 18)}</a>
-          <a class="set-row" href="#/tools"><div class="sx"><b>Price tools</b><span>What to quote, compare, practice cards, price watch</span></div>${icon('right', 18)}</a>
+          <a class="set-row" href="#/tools"><div class="sx"><b>Price tools</b><span>What to quote, compare, price watch</span></div>${icon('right', 18)}</a>
           <a class="set-row" href="#/sales"><div class="sx"><b>Sales log</b><span>Every sale you logged, by month</span></div>${icon('right', 18)}</a>
           <a class="set-row" href="#/help"><div class="sx"><b>Help — how to do things</b><span>Step-by-step for everything in the app</span></div>${icon('right', 18)}</a></div>
       </div>
@@ -909,7 +1022,7 @@ function renderHelp() {
     ['users', 'Family names', `Settings → <b>Family</b>. Change “Brother 1 / Brother 2” to real names, or add more people. These are the names you tap when setting a price.`],
     ['download', 'Backup & moving to a new device', `Settings → <b>Save a backup file</b> saves everything (models, photos, prices, your categories and lists) into one file. On another PC or phone open the app and use <b>Restore from backup</b>. Even with cloud sync on, save a backup once a month — it is your own copy.`],
     ['camera', 'Quick capture, voice and sending to customers', `<b>Quick capture</b> (the camera button at the bottom on the phone, or in the sidebar): the camera opens straight away. Take the photo, tap the category, type or say the name and price, then <b>Save</b>. <b>Save &amp; next</b> keeps the category and opens the camera again — good for walking the yard. If you already have that model, it asks whether to add the photo and price to it.<br><br><b>Voice:</b> tap the round mic and speak, e.g. “GE13, Father says 5500” or “front axle CD48, 1500 to 1700, Brother 1”. It fills in the model, category, price and who — check it, then Save. The mic is also in <b>Set price</b>. Voice needs internet on most phones and works best in Chrome. If the mic is blocked, tap the lock icon next to the web address and allow it.<br><br><b>Send to customer:</b> on a model tap <b>Send</b> (or on the quote page). It makes a picture card with the photo, name, what it fits and the price (your “start at” price, another price, or no price). Tap <b>Share</b> and pick WhatsApp. Put your phone number on the card once — it is remembered.`],
-    ['trend', 'Price tools — learn the market', `Open <b>Price tools</b> (sidebar, Home, or Settings on the phone).<br><br><b>What should I quote?</b> When a customer asks for a part, pick it. You get <b>Start at</b> (the top of your price, or what it usually sold for if that is higher) and <b>Don't go below</b> (the bottom of your price), plus why: who gave the price and when, what it really sold for, and similar models. <b>Copy for WhatsApp</b> copies a ready message. It warns you when a price is more than 6 months old.<br><br><b>Compare:</b> on any model tap <b>Compare</b>, then add up to 3 more. Cheapest is green, highest is gold.<br><br><b>Practice cards:</b> guess the price of a part, then see the real one. 3 points inside the price, 2 within 10%, 1 within 25%. Parts you miss come back more often.<br><br><b>Price watch:</b> prices that went up or down, ranges where the family differ a lot, sales that don't match your price, and prices to check again.<br><br>All of these only use the prices and sales you saved — the more you add, the better they get.`],
+    ['trend', 'Price tools — quote, compare, watch', `Open <b>Price tools</b> (sidebar, Home, or Settings on the phone).<br><br><b>What should I quote?</b> When a customer asks for a part, pick it. You get <b>Start at</b> (the top of your price, or what it usually sold for if that is higher) and <b>Don't go below</b> (the bottom of your price), plus why: who gave the price and when, what it really sold for, and similar models. <b>Copy for WhatsApp</b> copies a ready message. It warns you when a price is more than 6 months old.<br><br><b>Compare:</b> on any model tap <b>Compare</b>, then add up to 3 more. Cheapest is green, highest is gold.<br><br><b>Price watch:</b> prices that went up or down, ranges where the family differ a lot, sales that don't match your price, and prices to check again.<br><br>All of these only use the prices and sales you saved — the more you add, the better they get.`],
     ['cloud', 'Cloud sync — PC and phone together', `<b>Set up (once, on the PC):</b> Settings → <b>Set up cloud sync</b> and follow the 5 steps. Your data goes to your own free Supabase project; only you can sign in.<br><br><b>Phone:</b> on the PC open Settings → <b>Cloud settings</b> → <b>Copy phone setup link</b>, send it to yourself, open it on the phone and sign in with the same email and password. Then in the phone's browser menu tap <b>Add to Home screen</b> (Chrome) or <b>Share → Add to Home Screen</b> (Safari).<br><br><b>Every day:</b> nothing to do. Changes upload by themselves within a few seconds, and the other device picks them up within a minute or when you open the app. The cloud icon next to Settings shows green = up to date, gold = syncing, red = problem. No internet? Keep working — it syncs when you are back online.<br><br><b>Same model changed on both?</b> The newest change wins.<br><b>Problem?</b> Settings → Cloud sync shows the reason. "Wrong email or password" → sign in again. "The table is missing" → run the setup code again (step 2). Free Supabase projects pause after a week with no use — open supabase.com and press <b>Restore</b>, your data is safe.`],
     ['sun', 'Light or dark', `Tap the sun/moon icon, or Settings → <b>Theme</b>.`],
     ['alert', 'Something looks wrong', `Close and reopen the app first. If categories got messed up, Settings → <b>Reset categories &amp; lists</b> brings back the original 38 (your models are kept). Your data is only lost if you use <b>Erase everything</b> or clear the browser's data — so keep a backup.`],
@@ -1176,7 +1289,9 @@ document.addEventListener('change', e => {
 document.addEventListener('keydown', e => {
   const typing = /INPUT|TEXTAREA|SELECT/.test(document.activeElement?.tagName);
   if ((e.key === 'k' && (e.ctrlKey || e.metaKey)) || (e.key === '/' && !typing)) {
-    if (!$('.palette')) { e.preventDefault(); openSearch(); }
+    const cq = !typing && e.key === '/' && $('#cmdq');
+    if (cq) { e.preventDefault(); cq.focus(); cq.value = '/'; cq.dispatchEvent(new Event('input')); }
+    else if (!$('.palette')) { e.preventDefault(); openSearch(); }
   }
 });
 
@@ -1184,7 +1299,7 @@ function setTheme(t) {
   localStorage.setItem('mrs-theme', t);
   const real = t === 'auto' ? (matchMedia('(prefers-color-scheme: light)').matches ? 'light' : 'dark') : t;
   document.documentElement.dataset.theme = real;
-  $('meta[name="theme-color"]').content = real === 'light' ? '#f4f5f7' : '#0b0d10';
+  $('meta[name="theme-color"]').content = real === 'light' ? '#f4f5f7' : '#060a10';
 }
 
 // ============================================================ router
@@ -1197,7 +1312,8 @@ function parse() {
 }
 async function draw() {
   const { a, b, qs } = parse();
-  shell(a === 'c' ? 'cats' : a === 'i' ? 'cats' : ['compare', 'quote', 'practice', 'watch'].includes(a) ? 'tools' : a);
+  view.onclick = null;
+  shell(a === 'c' ? 'cats' : a === 'i' ? 'cats' : ['compare', 'quote', 'watch'].includes(a) ? 'tools' : a);
   if (a === 'home') renderHome();
   else if (a === 'cats') renderCats(qs.get('g'));
   else if (a === 'c') renderCategory(b);
@@ -1210,7 +1326,7 @@ async function draw() {
   else if (a === 'tools') renderTools();
   else if (a === 'compare') renderCompare(qs);
   else if (a === 'quote') renderQuote(qs);
-  else if (a === 'practice') renderPractice();
+  else if (a === 'practice') { location.replace('#/tools'); return; }
   else if (a === 'watch') renderWatch();
   else if (a === 'connect') { connectFromLink(qs); return; }
   else renderMissing();
