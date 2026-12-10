@@ -219,9 +219,9 @@ export function openQuick({ cat = '', autoCamera = matchMedia('(pointer: coarse)
 
 // ============================================================ send to customer (picture card)
 let shop = null;
-const getShop = async () => (shop ||= (await db.getKV('shop', null)) || { name: 'M.R. & Sons Vehicle Parts', phone: '' });
+export const getShop = async () => (shop = (await db.getKV('shop', null)) || { name: 'M.R. & Sons Vehicle Parts', phone: '' });
 
-const loadImage = src => new Promise(res => { if (!src) return res(null); const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
+export const loadImage = src => new Promise(res => { if (!src) return res(null); const i = new Image(); i.onload = () => res(i); i.onerror = () => res(null); i.src = src; });
 
 async function drawCard(it, o) {
   const W = 1080, H = 1350, P = 64;

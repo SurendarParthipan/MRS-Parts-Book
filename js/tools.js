@@ -1,9 +1,10 @@
-// Price tools: What to quote, Compare, Price watch.
+// Business tools: Price list (bulk) and Price watch.
 // Everything is worked out from the user's own prices, history and sales —
 // free, offline, no AI.
 import { C } from './catalog.js';
 import { icon } from './icons.js';
-import { $, $$, esc, toast, sheet, hydrate, fmtDate, avatar } from './ui.js';
+import { $, $$, esc, toast, sheet, hydrate, fmtDate, avatar, photoURL } from './ui.js';
+import { getShop, loadImage } from './quick.js';
 import { money, num, range, priceOf, priceText, soldStats, midOf, suggestQuote } from './prices.js';
 import { search } from './search.js';
 
@@ -32,9 +33,9 @@ const hist = it => [...(it.history || [])].sort((a, b) => (a.date || '').localeC
 export function toolCards(compact = false) {
   const pr = priced();
   const stale = pr.filter(i => daysSince(priceOf(i).date) > STALE).length;
+  const pl = plLoad().rows.filter(r => X.getItem(r.id)).length;
   const cards = [
-    ['quote', 'target', 'What should I quote?', 'A customer asks for a part — see your price, what it really sold for and similar parts, with a starting price.', `${pr.length} model${pr.length === 1 ? '' : 's'} with a price`],
-    ['compare', 'compare', 'Compare models', 'Put 2 to 4 models side by side — price, brand, condition and what they fit.', compareIds().length ? `${compareIds().length} picked` : 'Pick any models'],
+    ['pricelist', 'list', 'Price list', 'Pick many models at once — a whole category or a mix — set quantities and a discount, then send one list by WhatsApp, image or PDF.', pl ? `${pl} model${pl === 1 ? '' : 's'} on the list` : 'Start a list'],
     ['watch', 'clock', 'Price watch', 'Prices that went up or down, prices to check again, and where the family gave different prices.', stale ? `${stale} to check again` : 'Nothing old to check'],
   ];
   return `<div class="tool-grid ${compact ? 'compact' : ''}">${cards.map(([r, ic, t, d, s], i) => `<a class="tool spot" href="#/${r}" style="--i:${i}">
@@ -43,212 +44,268 @@ export function toolCards(compact = false) {
 }
 
 export function renderTools() {
-  X.topbar({ title: 'Price tools', back: '#/' });
-  const n = priced().length;
+  X.topbar({ title: 'Business tools', back: '#/' });
   X.view.innerHTML = `<div class="enter">
-    ${head('trend', 'Learn the market', 'Price tools', 'Tools that use your own prices, price history and sales to help you quote with confidence. Free and offline.')}
+    ${head('trend', 'Run the business', 'Business tools', 'Send price lists to bulk buyers and keep your prices fresh. Everything works from your own data — free and offline.')}
     <div style="--i:1">${toolCards()}</div>
-    ${n < 5 ? `<div class="insight" style="--i:2;margin-top:18px">${icon('info', 18)}<div>These tools get smarter with more prices. You have <b>${n}</b> priced model${n === 1 ? '' : 's'} — set prices for the parts you sell most in <a href="#/check"><b>No price yet</b></a>.</div></div>` : ''}
   </div>`;
 }
 
-// ============================================================ model picker
-function pickModel({ title, skip = [], near = null, onPick }) {
-  const s = sheet({ title, body: `<div class="form"><input class="input" data-pq placeholder="Type a model, code, brand or category…" autocomplete="off" enterkeyhint="search"><div class="rows pick-list" data-pl></div></div>` });
-  const el = s.el, inp = $('[data-pq]', el), out = $('[data-pl]', el);
-  const suggest = () => {
-    const all = X.allIt().filter(i => !skip.includes(i.id));
-    const same = near ? all.filter(i => i.cat === near.cat) : [];
-    const rest = all.filter(i => priceOf(i) && !same.includes(i)).sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0));
-    return [...same, ...rest];
-  };
+// ============================================================ price list (bulk)
+// Pick many models at once (a whole category or a mix), set how many, give a
+// discount, then send ONE list: WhatsApp text, an image, or print / PDF.
+const PL = 'mrs-pricelist';
+const plDef = () => ({ rows: [], show: 'top', fits: true, disc: '', title: '' });
+const plLoad = () => { try { return { ...plDef(), ...JSON.parse(localStorage.getItem(PL)) }; } catch { return plDef(); } };
+const plSave = s => localStorage.setItem(PL, JSON.stringify(s));
+const plRows = s => s.rows.map(r => ({ ...r, it: X.getItem(r.id) })).filter(r => r.it);
+export function plAdd(ids) {
+  const s = plLoad(), have = new Set(s.rows.map(r => r.id));
+  const add = ids.filter(id => !have.has(id));
+  s.rows.push(...add.map(id => ({ id, qty: 1, price: null })));
+  plSave(s);
+  return { added: add.length, total: s.rows.length };
+}
+// unit price of a row -> {min,max} or null
+function plUnit(r, show) {
+  if (r.price != null) return { min: r.price, max: r.price };
+  const p = priceOf(r.it);
+  if (!p || show === 'none') return null;
+  if (show === 'top') return { min: p.max, max: p.max };
+  if (show === 'low') return { min: p.min, max: p.min };
+  return { min: p.min, max: p.max };
+}
+const plMoney = u => (!u ? '' : u.min === u.max ? money(u.min) : `${money(u.min)} – ${money(u.max).replace('RM ', '')}`);
+function plDisc(txt, sub) { // "10%" or "500"
+  const t = String(txt || '').replace(/[,\s]|rm/gi, '');
+  if (!t) return null;
+  const pc = t.endsWith('%'), v = parseFloat(t);
+  if (!(v > 0)) return null;
+  return { pc, v, amt: u => Math.round(pc ? (u * Math.min(v, 100)) / 100 : Math.min(v, u)) , label: pc ? `Discount ${v}%` : 'Discount' };
+}
+function plTotals(s, rows) {
+  let min = 0, max = 0, n = 0, miss = 0;
+  for (const r of rows) { const u = plUnit(r, s.show); if (!u) { miss++; continue; } n++; min += u.min * r.qty; max += u.max * r.qty; }
+  const d = s.show === 'none' && !rows.some(r => r.price != null) ? null : plDisc(s.disc, max);
+  const dmin = d ? d.amt(min) : 0, dmax = d ? d.amt(max) : 0;
+  return { sub: { min, max }, d, dAmt: { min: dmin, max: dmax }, total: { min: min - dmin, max: max - dmax }, n, miss, qty: rows.reduce((t, r) => t + r.qty, 0) };
+}
+const plDate = () => new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+const plTitle = s => s.title.trim() || 'Price list';
+const fitsOf = it => it.fits || it.spec || '';
+
+export function renderPriceList(qs) {
+  if (qs?.get('cat')) {
+    const ids = X.allIt().filter(i => i.cat === qs.get('cat') && i.status !== 'sold').map(i => i.id);
+    plAdd(ids);
+    history.replaceState(null, '', location.pathname + '#/pricelist');
+  }
+  X.topbar({ title: 'Price list', back: '#/tools' });
+  const s = plLoad(), rows = plRows(s), T = plTotals(s, rows);
+  const btns = `<button class="btn primary" data-tool="pl-pick">${icon('plus', 17)}Pick models</button>${rows.length ? `<button class="btn" data-tool="pl-clear">${icon('close', 16)}Clear</button>` : ''}`;
+  const top = head('list', 'Business tools', 'Price list', 'Pick many models at once — a whole category or a mix — set how many, and send one clean list. Made for bulk buyers.', btns);
+  const catSel = `<select class="select" data-pl="cat"><option value="">+ Add a whole category…</option>${C.categories.map(c => { const n = X.allIt().filter(i => i.cat === c.id && i.status !== 'sold').length; return n ? `<option value="${c.id}">${esc(c.name)} (${n})</option>` : ''; }).join('')}</select>`;
+  if (!rows.length) {
+    X.view.innerHTML = `<div class="enter">${top}<div style="--i:1">${empty('list', 'Your list is empty', 'Pick the models a customer wants, or add a whole category in one go. You can also tap “Add to price list” on any model.', `<div class="pl-empty-b"><button class="btn primary" data-tool="pl-pick">${icon('plus', 18)}Pick models</button>${catSel}</div>`)}</div></div>`;
+    return;
+  }
+  const showSeg = [['top', 'Top price'], ['range', 'Range'], ['low', 'Lowest'], ['none', 'No prices']];
+  X.view.innerHTML = `<div class="enter">${top}
+    <div class="pl-grid" style="--i:1">
+      <div class="pl-main">
+        <div class="pl-bar"><span class="badge mono">${rows.length} model${rows.length === 1 ? '' : 's'} · ${T.qty} pcs</span>${catSel}</div>
+        <div class="rows pl-rows">${rows.map(r => { const u = plUnit(r, s.show), line = u ? { min: u.min * r.qty, max: u.max * r.qty } : null;
+          return `<div class="row pl-row">
+            <a class="rt" href="#/i/${r.it.id}">${X.thumbOf(r.it)}</a>
+            <a class="rm" href="#/i/${r.it.id}"><b>${esc(r.it.name)}${r.it.status === 'sold' ? ' <span class="badge green">Sold</span>' : ''}</b><span>${esc([catName(r.it), r.it.brand, s.fits ? fitsOf(r.it) : ''].filter(Boolean).join(' · '))}</span></a>
+            <div class="pl-qty"><button data-tool="pl-qty" data-id="${r.id}" data-v="-1" aria-label="Less">−</button><b class="tnum">${r.qty}</b><button data-tool="pl-qty" data-id="${r.id}" data-v="1" aria-label="More">+</button></div>
+            <button class="pl-price tnum ${r.price != null ? 'set' : ''}" data-tool="pl-price" data-id="${r.id}" title="Tap to set a deal price for this list">
+              ${u ? `<b>${plMoney(line)}</b>${r.qty > 1 ? `<small>${plMoney(u)} each</small>` : ''}${r.price != null ? '<small class="deal">deal price</small>' : ''}` : `<span class="faint">${s.show === 'none' ? 'hidden' : 'no price'}</span>`}
+            </button>
+            <button class="icon-btn pl-x" data-tool="pl-rm" data-id="${r.id}" aria-label="Remove">${icon('close', 16)}</button>
+          </div>`; }).join('')}</div>
+        ${s.show !== 'none' || rows.some(r => r.price != null) ? `<div class="pl-tot">
+          <div><span>Subtotal</span><b class="tnum">${plMoney(T.sub)}</b></div>
+          ${T.d ? `<div class="pl-d"><span>${esc(T.d.label)}</span><b class="tnum">− ${plMoney(T.dAmt)}</b></div>` : ''}
+          <div class="pl-grand"><span>Total</span><b class="tnum">${plMoney(T.total)}</b></div>
+          ${T.miss ? `<p class="fhint">${T.miss} model${T.miss === 1 ? ' has' : 's have'} no price and ${T.miss === 1 ? 'is' : 'are'} not in the total — tap the price to set one.</p>` : ''}
+        </div>` : ''}
+      </div>
+      <aside class="pl-side bp">
+        <div class="bp-h"><h2>Send</h2></div>
+        <div class="form">
+          <div class="field"><label>Title</label><input class="input" data-pl="title" value="${esc(s.title)}" placeholder="e.g. Engines for Ah Seng"></div>
+          <div class="field"><span class="lbl">Price to show</span><div class="seg pl-seg">${showSeg.map(([v, t]) => `<button class="${s.show === v ? 'on' : ''}" data-tool="pl-show" data-v="${v}">${t}</button>`).join('')}</div></div>
+          <div class="field"><label>Discount <span class="opt">— 10% or 500</span></label><input class="input" data-pl="disc" value="${esc(s.disc)}" placeholder="none" inputmode="decimal"></div>
+          <label class="tog"><input type="checkbox" data-pl="fits" ${s.fits ? 'checked' : ''}><span>Show what each part fits</span></label>
+          <div class="pl-acts">
+            <button class="btn primary block" data-tool="pl-copy">${icon('copy', 17)}Copy for WhatsApp</button>
+            <button class="btn block" data-tool="pl-img">${icon('image', 17)}Share as image</button>
+            <button class="btn block" data-tool="pl-print">${icon('download', 17)}Print / save PDF</button>
+          </div>
+          <p class="fhint">Shop name and phone come from <b>Send</b> on a model page. Deal prices only change this list, not the model.</p>
+        </div>
+      </aside>
+    </div>
+    <div id="pl-print"></div>
+  </div>`;
+}
+
+async function plText() {
+  const s = plLoad(), rows = plRows(s), T = plTotals(s, rows), sh = await getShop();
+  const L = [`*${sh.name || 'M.R. & Sons Vehicle Parts'}*`, `*${plTitle(s)}* — ${plDate()}`, ''];
+  rows.forEach((r, i) => {
+    const u = plUnit(r, s.show);
+    const head = `${i + 1}. ${r.it.name}${r.it.brand ? ` (${r.it.brand})` : ''}${r.qty > 1 ? ` × ${r.qty}` : ''}`;
+    L.push(u ? `${head} — ${r.qty > 1 ? `${plMoney(u)} each = ${plMoney({ min: u.min * r.qty, max: u.max * r.qty })}` : plMoney(u)}` : s.show === 'none' ? head : `${head} — ask us`);
+    if (s.fits && fitsOf(r.it)) L.push(`    ${fitsOf(r.it)}`);
+  });
+  if (T.n) {
+    L.push('');
+    if (T.d) L.push(`Subtotal: ${plMoney(T.sub)}`, `${T.d.label}: − ${plMoney(T.dAmt)}`);
+    L.push(`*Total: ${plMoney(T.total)}*`);
+  }
+  if (sh.phone) L.push('', `Call / WhatsApp: ${sh.phone}`);
+  return L.join('\n');
+}
+
+async function plImage() {
+  const s = plLoad(), rows = plRows(s), T = plTotals(s, rows), sh = await getShop();
+  const W = 1080, P = 60, RH = s.fits ? 132 : 108, top = 250;
+  const tot = T.n ? (T.d ? 230 : 150) : 30;
+  const H = top + rows.length * RH + tot + (sh.phone ? 130 : 70);
+  const c = document.createElement('canvas'); c.width = W; c.height = H;
+  const g = c.getContext('2d');
+  try { await Promise.all(['700 64px "Barlow Condensed"', '600 30px "Inter"', '400 26px "Inter"'].map(f => document.fonts.load(f))); } catch { }
+  g.fillStyle = '#0b0d10'; g.fillRect(0, 0, W, H);
+  const gold = '#e8ad3f';
+  const logo = await loadImage('img/logo-mark.png');
+  let x = P;
+  if (logo) { const lh = 64, lw = logo.width * (lh / logo.height); g.drawImage(logo, P, 48, lw, lh); x = P + lw + 20; }
+  g.textBaseline = 'middle'; g.fillStyle = '#fff'; g.font = '600 28px Inter'; g.fillText((sh.name || 'M.R. & Sons Vehicle Parts').toUpperCase(), x, 80);
+  g.fillStyle = gold; g.fillRect(P, 150, 90, 6);
+  g.font = '700 64px "Barlow Condensed"'; g.fillStyle = '#fff'; g.fillText(plTitle(s).toUpperCase(), P, 200);
+  g.font = '400 24px Inter'; g.fillStyle = '#9aa1ab'; g.textAlign = 'right'; g.fillText(plDate(), W - P, 200); g.textAlign = 'left';
+  const fit = (t, w) => { if (g.measureText(t).width <= w) return t; while (t.length > 1 && g.measureText(t + '…').width > w) t = t.slice(0, -1); return t + '…'; };
+  for (let i = 0; i < rows.length; i++) {
+    const r = rows[i], y = top + i * RH, u = plUnit(r, s.show), th = RH - 28;
+    g.fillStyle = i % 2 ? '#101317' : '#14181d'; g.fillRect(P - 20, y, W - 2 * P + 40, RH - 8);
+    const ph = (r.it.photos || [])[0];
+    const img = await loadImage(ph ? await photoURL(ph, true) : null);
+    if (img) { const sc = Math.max(th / img.width, th / img.height); g.save(); g.beginPath(); g.rect(P, y + 10, th, th); g.clip(); g.drawImage(img, P + (th - img.width * sc) / 2, y + 10 + (th - img.height * sc) / 2, img.width * sc, img.height * sc); g.restore(); }
+    else { g.fillStyle = '#1a1f26'; g.fillRect(P, y + 10, th, th); }
+    const tx = P + th + 24, pw = 300;
+    g.textBaseline = 'alphabetic';
+    g.font = '600 32px Inter'; g.fillStyle = '#fff'; g.fillText(fit(`${r.it.name}${r.qty > 1 ? `  × ${r.qty}` : ''}`, W - P - pw - tx), tx, y + 50);
+    g.font = '400 24px Inter'; g.fillStyle = '#9aa1ab'; g.fillText(fit([catName(r.it), r.it.brand].filter(Boolean).join(' · '), W - P - pw - tx), tx, y + 86);
+    if (s.fits && fitsOf(r.it)) { g.fillStyle = '#6f7682'; g.fillText(fit(fitsOf(r.it), W - P - pw - tx), tx, y + 118); }
+    g.textAlign = 'right';
+    if (u) {
+      g.font = '700 44px "Barlow Condensed"'; g.fillStyle = gold; g.fillText(plMoney({ min: u.min * r.qty, max: u.max * r.qty }), W - P, y + 56);
+      if (r.qty > 1) { g.font = '400 22px Inter'; g.fillStyle = '#9aa1ab'; g.fillText(`${plMoney(u)} each`, W - P, y + 88); }
+    } else if (s.show !== 'none') { g.font = '400 24px Inter'; g.fillStyle = '#9aa1ab'; g.fillText('Ask us', W - P, y + 56); }
+    g.textAlign = 'left';
+  }
+  let y = top + rows.length * RH + 20;
+  if (T.n) {
+    g.textAlign = 'right';
+    if (T.d) {
+      g.font = '400 28px Inter'; g.fillStyle = '#9aa1ab';
+      g.fillText(`Subtotal   ${plMoney(T.sub)}`, W - P, y + 30); g.fillText(`${T.d.label}   − ${plMoney(T.dAmt)}`, W - P, y + 74); y += 90;
+    }
+    g.fillStyle = gold; g.fillRect(W - P - 420, y + 10, 420, 3);
+    g.font = '700 30px Inter'; g.fillStyle = '#fff'; g.textAlign = 'left'; g.fillText('TOTAL', W - P - 420, y + 80);
+    g.font = '700 64px "Barlow Condensed"'; g.fillStyle = gold; g.textAlign = 'right'; g.fillText(plMoney(T.total), W - P, y + 86);
+    g.textAlign = 'left'; y += 130;
+  }
+  if (sh.phone) {
+    g.fillStyle = gold; g.fillRect(0, H - 110, W, 110);
+    g.fillStyle = '#1a1408'; g.font = '600 28px Inter'; g.fillText('CALL / WHATSAPP', P, H - 55);
+    g.font = '700 52px "Barlow Condensed"'; g.textAlign = 'right'; g.fillText(sh.phone, W - P, H - 52); g.textAlign = 'left';
+  }
+  return new Promise(r => c.toBlob(r, 'image/jpeg', 0.9));
+}
+
+async function plPrint() {
+  const s = plLoad(), rows = plRows(s), T = plTotals(s, rows), sh = await getShop();
+  const el = $('#pl-print'); if (!el) return;
+  el.innerHTML = `<h1>${esc(sh.name || 'M.R. & Sons Vehicle Parts')}</h1><h2>${esc(plTitle(s))} <span>${plDate()}</span></h2>
+    <table><thead><tr><th>#</th><th>Part</th><th>Qty</th><th>Price</th></tr></thead><tbody>${rows.map((r, i) => { const u = plUnit(r, s.show);
+      return `<tr><td>${i + 1}</td><td><b>${esc(r.it.name)}</b><br><small>${esc([catName(r.it), r.it.brand, s.fits ? fitsOf(r.it) : ''].filter(Boolean).join(' · '))}</small></td><td>${r.qty}</td><td>${u ? plMoney({ min: u.min * r.qty, max: u.max * r.qty }) + (r.qty > 1 ? `<br><small>${plMoney(u)} each</small>` : '') : (s.show === 'none' ? '' : 'Ask us')}</td></tr>`; }).join('')}</tbody>
+    ${T.n ? `<tfoot>${T.d ? `<tr><td colspan="3">Subtotal</td><td>${plMoney(T.sub)}</td></tr><tr><td colspan="3">${esc(T.d.label)}</td><td>− ${plMoney(T.dAmt)}</td></tr>` : ''}<tr class="g"><td colspan="3">Total</td><td>${plMoney(T.total)}</td></tr></tfoot>` : ''}</table>
+    ${sh.phone ? `<p>Call / WhatsApp: <b>${esc(sh.phone)}</b></p>` : ''}`;
+  window.print();
+}
+
+function pickMany() {
+  const s0 = plLoad(), sel = new Set(s0.rows.map(r => r.id));
+  let cat = '';
+  const sh = sheet({
+    title: 'Pick models', wide: true,
+    body: `<div class="form pm-f"><div class="pm-top"><input class="input" data-pq placeholder="Type a model, code, brand or truck…" autocomplete="off" enterkeyhint="search">
+      <select class="select" data-pc><option value="">All categories</option>${C.categories.map(c => `<option value="${c.id}">${esc(c.name)}</option>`).join('')}</select></div>
+      <div class="pm-bar"><button type="button" class="btn sm" data-all>${icon('check', 14)}Select all shown</button><button type="button" class="btn sm ghost" data-none>Clear shown</button><span class="faint" data-cnt></span></div>
+      <div class="rows pick-list" data-pl></div></div>`,
+    foot: `<button class="btn" data-x>Cancel</button><button class="btn primary" data-ok>${icon('check', 17)}<span data-okt>Done</span></button>`,
+  });
+  const el = sh.el, inp = $('[data-pq]', el), out = $('[data-pl]', el);
+  let shown = [];
+  const count = () => { $('[data-cnt]', el).textContent = `${sel.size} picked`; $('[data-okt]', el).textContent = `Use ${sel.size} model${sel.size === 1 ? '' : 's'}`; };
   const draw = () => {
     const q = inp.value.trim();
-    const list = (q ? search(q, X.allIt()).items : suggest()).filter(i => !skip.includes(i.id)).slice(0, 14);
-    out.innerHTML = (!q && list.length ? `<div class="pick-h">${near ? `Same category as ${esc(near.name)}, then recently priced` : 'Recently priced'}</div>` : '') +
-      (list.map(it => { const p = priceOf(it); return `<button type="button" class="row" data-id="${it.id}"><div class="rt">${X.thumbOf(it)}</div>
-        <div class="rm"><b>${esc(it.name)}${it.status === 'sold' ? ' <span class="badge green">Sold</span>' : ''}</b><span>${esc(subOf(it))}</span></div>
-        <div class="rp tnum">${p ? priceText(p, { short: true }) : '<span class="faint" style="font:500 12.5px var(--f-body)">No price</span>'}</div></button>`; }).join('')
-      || `<div class="empty-s">${q ? `Nothing found for “${esc(q)}”.` : 'No models yet.'}</div>`);
-    hydrate(out);
+    let list = q ? search(q, X.allIt()).items : [...X.allIt()].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true }));
+    list = list.filter(i => i.status !== 'sold' && (!cat || i.cat === cat));
+    shown = list.slice(0, 200);
+    out.innerHTML = shown.map(it => { const p = priceOf(it); return `<button type="button" class="row pm-row ${sel.has(it.id) ? 'on' : ''}" data-id="${it.id}"><span class="pm-ck">${icon('check', 14)}</span><div class="rt">${X.thumbOf(it)}</div>
+      <div class="rm"><b>${esc(it.name)}</b><span>${esc(subOf(it))}</span></div>
+      <div class="rp tnum">${p ? priceText(p, { short: true }) : '<span class="faint" style="font:500 12.5px var(--f-body)">No price</span>'}</div></button>`; }).join('')
+      || `<div class="empty-s">${q ? `Nothing found for “${esc(q)}”.` : 'No models here.'}</div>`;
+    hydrate(out); count();
   };
   inp.oninput = draw;
+  $('[data-pc]', el).onchange = e => { cat = e.target.value; draw(); };
+  out.onclick = e => { const b = e.target.closest('[data-id]'); if (!b) return; const id = b.dataset.id; sel.has(id) ? sel.delete(id) : sel.add(id); b.classList.toggle('on', sel.has(id)); count(); };
+  $('[data-all]', el).onclick = () => { shown.forEach(i => sel.add(i.id)); draw(); };
+  $('[data-none]', el).onclick = () => { shown.forEach(i => sel.delete(i.id)); draw(); };
+  $('[data-x]', el).onclick = () => sh.close();
+  $('[data-ok]', el).onclick = () => {
+    const s = plLoad();
+    s.rows = s.rows.filter(r => sel.has(r.id));
+    const have = new Set(s.rows.map(r => r.id));
+    for (const id of sel) if (!have.has(id)) s.rows.push({ id, qty: 1, price: null });
+    plSave(s); sh.close(); X.renderKeep();
+  };
   draw();
-  out.onclick = e => { const b = e.target.closest('[data-id]'); if (b) { s.close(); onPick(X.getItem(b.dataset.id)); } };
+  if (!matchMedia('(pointer: coarse)').matches) setTimeout(() => inp.focus(), 90);
+}
+
+function plSetPrice(id) {
+  const s = plLoad(), r = s.rows.find(x => x.id === id); if (!r) return;
+  const it = X.getItem(id), p = priceOf(it);
+  const sh = sheet({
+    title: 'Deal price',
+    body: `<div class="form"><p class="muted" style="margin:0">${esc(it.name)} — price for <b>one piece</b> on this list only.${p ? ` Your price: <b>${priceText(p)}</b>.` : ''}</p>
+      <div class="money-in big"><input class="input" data-dp inputmode="decimal" value="${r.price ?? ''}" placeholder="${p ? p.max : ''}"></div></div>`,
+    foot: `${r.price != null ? `<button class="btn" data-reset>Use normal price</button>` : '<button class="btn" data-x>Cancel</button>'}<button class="btn primary" data-ok>${icon('check', 17)}Save</button>`,
+  });
+  const el = sh.el, inp = $('[data-dp]', el);
+  const save = v => { const s2 = plLoad(), r2 = s2.rows.find(x => x.id === id); if (r2) { r2.price = v; plSave(s2); } sh.close(); X.renderKeep(); };
+  $('[data-ok]', el).onclick = () => { const v = num(inp.value); save(v > 0 ? v : null); };
+  $('[data-reset]', el)?.addEventListener('click', () => save(null));
+  $('[data-x]', el)?.addEventListener('click', () => sh.close());
+  inp.onkeydown = e => { if (e.key === 'Enter') $('[data-ok]', el).click(); };
   setTimeout(() => inp.focus(), 90);
 }
 
-// ============================================================ compare
-const CMP = 'mrs-compare';
-export const compareIds = () => { try { return (JSON.parse(localStorage.getItem(CMP)) || []).filter(id => X.getItem(id)); } catch { return []; } };
-const saveCmp = ids => localStorage.setItem(CMP, JSON.stringify([...new Set(ids)].slice(-4)));
-export function addToCompare(id) { saveCmp([...compareIds().filter(x => x !== id), id]); location.hash = '#/compare'; }
-
-export function renderCompare(qs) {
-  if (qs.get('ids')) { saveCmp(qs.get('ids').split(',').filter(id => X.getItem(id))); history.replaceState(null, '', location.pathname + '#/compare'); }
-  X.topbar({ title: 'Compare', back: '#/tools' });
-  const list = compareIds().map(X.getItem);
-  const n = list.length;
-  const btns = `${n < 4 ? `<button class="btn primary" data-tool="cmp-add">${icon('plus', 17)}Add a model</button>` : ''}${n ? `<button class="btn" data-tool="cmp-clear">${icon('close', 16)}Clear</button>` : ''}`;
-  const top = head('compare', 'Price tools', 'Compare models', 'Up to 4 models side by side. Cheapest price in green, highest in gold. Rows that are the same for all are faded.', btns);
-  if (!n) {
-    X.view.innerHTML = `<div class="enter">${top}<div style="--i:1">${empty('compare', 'Pick models to compare', 'For example two engines a customer is choosing between. You can also tap Compare on any model page.', `<button class="btn primary" data-tool="cmp-add">${icon('plus', 18)}Pick the first model</button>`)}</div></div>`;
-    return;
-  }
-  const ps = list.map(priceOf), mids = ps.map(p => (p ? midOf(p) : null));
-  const valid = mids.filter(v => v != null);
-  const lo = valid.length ? Math.min(...valid) : null, hi = valid.length ? Math.max(...valid) : null;
-  const two = valid.length > 1 && lo !== hi;
-  const field = (label, get) => ({ label, get: i => get(list[i], i), key: i => String(get(list[i], i)) });
-  const rows = [
-    { label: 'Price', cls: i => (two && mids[i] === lo ? 'lo' : two && mids[i] === hi ? 'hi' : ''), get: i => ps[i]
-      ? `<b class="cmp-price tnum">${priceText(ps[i])}</b>${two ? (mids[i] === lo ? `<span class="badge green">${icon('check', 12)}Cheapest</span>` : `<span class="cmp-diff">+${money(mids[i] - lo)} <small>(+${pct(mids[i], lo)}%)</small></span>`) : ''}`
-      : `<span class="faint">No price yet</span>` },
-    { label: 'Really sold for', get: i => { const s = soldStats(list[i]); return s ? `${s.n}× · usually <b>${money(s.mid)}</b>` : '<span class="faint">Not sold yet</span>'; } },
-    { label: 'Price from', get: i => ps[i] ? `${ps[i].who?.length ? esc(X.whoText(ps[i].who)) : 'Price set'}${ps[i].date ? `<small>${fmtDate(ps[i].date)}</small>` : ''}` : dash },
-    field('Brand', it => esc(it.brand || '') || dash),
-    field('Condition', it => esc(it.condition || '') || dash),
-    field('Code / part no.', it => esc(it.code || '') || dash),
-    field('Fits', it => esc(it.fits || '') || dash),
-    field('Spec', it => esc(it.spec || '') || dash),
-    field('Category', it => esc(catName(it))),
-  ];
-  let summary = '';
-  if (valid.length > 1) {
-    const cheap = list[mids.indexOf(lo)], dear = list[mids.indexOf(hi)];
-    summary = lo === hi ? `All priced models cost about the same: <b>${money(lo)}</b>.`
-      : `<b>${esc(cheap.name)}</b> is the cheapest. <b>${esc(dear.name)}</b> costs <b>${money(hi - lo)}</b> more (+${pct(hi, lo)}%).`;
-    const np = n - valid.length;
-    if (np) summary += ` ${np} model${np > 1 ? 's have' : ' has'} no price yet.`;
-  } else summary = valid.length ? 'Only one of these has a price — set the others to compare them.' : 'None of these has a price yet — set prices to compare them.';
-
-  X.view.innerHTML = `<div class="enter">${top}
-    <div class="insight" style="--i:1;margin:0 0 18px">${icon('compare', 18)}<div>${summary}</div></div>
-    <div class="cmp-wrap" style="--i:2"><table class="cmp">
-      <thead><tr><th class="cmp-l"></th>${list.map(it => `<th><div class="cmp-h">
-        <a class="cmp-img" href="#/i/${it.id}">${X.thumbOf(it)}</a>
-        <button class="icon-btn cmp-x" data-tool="cmp-rm" data-id="${it.id}" aria-label="Remove ${esc(it.name)}">${icon('close', 15)}</button>
-        <a class="cmp-n" href="#/i/${it.id}">${esc(it.name)}</a><span>${esc(catName(it))}</span>
-        <a class="btn sm ghost cmp-q" href="#/quote?id=${it.id}">${icon('target', 14)}Quote</a></div></th>`).join('')}
-        ${n < 4 ? `<th class="cmp-addcol"><button class="cmp-add" data-tool="cmp-add"><span class="plus">${icon('plus', 22)}</span>Add a model</button></th>` : ''}</tr></thead>
-      <tbody>${rows.map(r => {
-        const vals = list.map((_, i) => r.get(i));
-        const same = r.key && n > 1 && new Set(list.map((_, i) => r.key(i))).size === 1;
-        return `<tr class="${same ? 'same' : ''}"><th class="cmp-l">${r.label}</th>${vals.map((v, i) => `<td class="${r.cls ? r.cls(i) : ''}">${v}</td>`).join('')}${n < 4 ? '<td class="cmp-addcol"></td>' : ''}</tr>`;
-      }).join('')}</tbody></table></div>
-  </div>`;
-}
-
-// ============================================================ what to quote
-let quoteQ = '';
-export function renderQuote(qs) {
-  const it = qs.get('id') && X.getItem(qs.get('id'));
-  X.topbar({ title: 'What to quote', back: '#/tools' });
-  if (!it) return quotePicker();
-  const { p, s, sims, simR, start, floor } = suggestQuote(it, X.allIt());
-  const age = p ? daysSince(p.date) : null;
-  const why = [];
-  if (p) why.push(['tag', `Your price is <b>${priceText(p)}</b>${p.who?.length ? ` from ${esc(X.whoText(p.who))}` : ''}${p.date ? `, set ${ageText(age)}` : ''}.`]);
-  if (p && p.min !== p.max) why.push(['users', `People gave different prices, so start at the top (<b>${money(p.max)}</b>) and come down towards <b>${money(p.min)}</b> only if the customer bargains.`]);
-  if (s) {
-    let t = `Sold ${s.n}×${s.n > 1 ? ` between ${money(s.min)} and ${money(s.max)} — usually <b>${money(s.mid)}</b>` : ` for <b>${money(s.min)}</b>`}.`;
-    if (p && s.mid > p.max) t += ' Customers paid <b>more</b> than your price, so you can start higher.';
-    else if (p && s.mid < p.min) t += ' Customers paid <b>less</b> than your price — expect bargaining, or check the price again.';
-    why.push(['cash', t]);
-  }
-  if (simR) {
-    const ref = p ? midOf(p) : null;
-    let t = `${sims.length} similar ${esc(catName(it).toLowerCase())} model${sims.length > 1 ? 's are' : ' is'} priced <b>${rangeTxt(simR)}</b>`;
-    t += ref != null && sims.length > 1 ? (ref > simR.max ? ' — yours is <b>above</b> all of them.' : ref < simR.min ? ' — yours is <b>below</b> all of them.' : ' — yours is in the same range.') : '.';
-    why.push(['compare', t]);
-  }
-  const voices = hist(it).filter(h => h.who?.length);
-  const latest = {};
-  for (const h of voices) for (const w of h.who) latest[w] = h;
-  const said = [...new Set(Object.values(latest))];
-
-  let warn = '';
-  if (p && age > STALE) warn = `This price was set ${ageText(age)}. Prices change — check with the family before you promise it.`;
-  else if (p && !p.date) warn = `This price has no date, so you can't tell how old it is. Check it with the family when you can.`;
-  else if (!p && !s) warn = simR ? `You have no price for ${esc(it.name)} yet. The similar models below give you an idea, but ask the family before you quote.` : `You have no price for ${esc(it.name)} and nothing similar is priced yet. Ask the family, then tap Set price.`;
-
-  // scale: similar models (grey ticks), your range (gold band), sales (green dots)
-  const vals = [...(p ? [p.min, p.max] : []), ...(it.sales || []).map(x => +x.amount), ...sims.map(o => midOf(priceOf(o)))].filter(v => v > 0);
-  let scale = '';
-  if (vals.length) {
-    let lo = Math.min(...vals), hi = Math.max(...vals);
-    if (lo === hi) { lo *= .85; hi *= 1.15; }
-    const pad = (hi - lo) * .07; lo -= pad; hi += pad;
-    const pos = v => ((v - lo) / (hi - lo)) * 100;
-    scale = `<div class="qscale">
-      <div class="track"></div>
-      ${sims.map(o => `<a class="tick" href="#/quote?id=${o.id}" style="left:${pos(midOf(priceOf(o)))}%" title="${esc(o.name)} · ${priceText(priceOf(o))}"></a>`).join('')}
-      ${p ? `<div class="band" style="left:${pos(p.min)}%;width:${Math.max(1.2, pos(p.max) - pos(p.min))}%"></div>` : ''}
-      ${(it.sales || []).map(x => `<div class="dot" style="left:${pos(+x.amount)}%" title="Sold ${money(x.amount)} · ${fmtDate(x.date)}"></div>`).join('')}
-      <span class="end l">${money(Math.round(lo))}</span><span class="end r">${money(Math.round(hi))}</span>
-    </div>
-    <div class="qlegend">${p ? `<span><i class="lg-band"></i>Your price</span>` : ''}${it.sales?.length ? `<span><i class="lg-dot"></i>Sold for</span>` : ''}${sims.length ? `<span><i class="lg-tick"></i>Similar models</span>` : ''}</div>`;
-  }
-
-  X.view.innerHTML = `<div class="enter">
-    <div class="crumbs" style="--i:0"><a href="#/tools">Price tools</a>${icon('right', 14)}<span>What to quote</span></div>
-    <div class="quote" style="--i:1">
-      <div class="q-item">
-        <a class="q-img" href="#/i/${it.id}">${X.thumbOf(it, { thumb: false })}</a>
-        <div class="q-meta"><div class="eyebrow">${icon('target', 14)}${esc(catName(it))}${it.brand ? ' · ' + esc(it.brand) : ''}</div>
-          <h1>${esc(it.name)}</h1><p>${esc([it.code && it.code !== it.name ? it.code : '', it.fits, it.spec].filter(Boolean).join(' · ') || 'No details yet')}</p>
-          <button class="btn sm" data-tool="q-change">${icon('search', 15)}Another part</button></div>
-      </div>
-      <div class="panel q-panel">
-        ${start != null ? `<div class="q-nums">
-            <div class="q-num start"><span>Start at</span><b class="tnum">${money(start)}</b></div>
-            <div class="q-num floor"><span>Don't go below</span><b class="tnum">${money(floor)}</b></div></div>`
-          : `<div class="q-none"><b>No price yet</b><span>${simR ? `Similar models: ${rangeTxt(simR)}` : 'Nothing similar priced yet'}</span></div>`}
-        ${scale}
-        ${warn ? `<div class="q-warn">${icon('alert', 17)}<div>${warn}</div></div>` : ''}
-        <div class="q-acts">
-          ${start != null ? `<button class="btn primary" data-tool="q-copy" data-id="${it.id}">${icon('copy', 16)}Copy for WhatsApp</button>` : ''}
-          <button class="btn ${start != null ? '' : 'primary'}" data-price-id="${it.id}">${icon(p ? 'edit' : 'plus', 16)}${p ? 'Update price' : 'Set price'}</button>
-          <button class="btn" data-share-id="${it.id}">${icon('send', 16)}Send card</button>
-          <a class="btn" href="#/i/${it.id}">${icon('box', 16)}Open model</a>
-        </div>
-      </div>
-    </div>
-    ${why.length ? `<div class="section" style="--i:2"><div class="section-h"><h2>Why this price</h2></div>
-      <div class="why">${why.map(([ic, t]) => `<div class="why-i">${icon(ic, 18)}<div>${t}</div></div>`).join('')}</div></div>` : ''}
-    ${said.length > 1 || said.some(h => h.who.length > 1) ? `<div class="section" style="--i:3"><div class="section-h"><h2>What each person said</h2><span class="faint" style="font-size:12.5px">latest from each</span></div>
-      <div class="rows">${said.sort((a, b) => midOf(a) - midOf(b)).map(h => `<div class="row"><span class="avs">${h.who.map(w => avatar(w, 30)).join('')}</span>
-        <div class="rm"><b>${esc(X.whoText(h.who))}</b><span>${fmtDate(h.date)}${h.note ? ' · ' + esc(h.note) : ''}</span></div><div class="rp tnum">${priceText(h)}</div></div>`).join('')}</div></div>` : ''}
-    ${sims.length ? `<div class="section" style="--i:4"><div class="section-h"><h2>Similar ${esc(catName(it).toLowerCase())} models</h2>
-      <a class="link" href="#/compare?ids=${[it.id, ...sims.slice(0, 3).map(o => o.id)].join(',')}">Compare side by side ${icon('right', 16)}</a></div>
-      <div class="rows">${sims.map(o => row(o, `<div class="rp tnum">${priceText(priceOf(o))}</div>`)).join('')}</div></div>` : ''}
-  </div>`;
-}
-
-function quotePicker() {
-  const all = X.allIt();
-  const recent = all.filter(i => priceOf(i) && i.status !== 'sold').sort((a, b) => (b.updatedAt || 0) - (a.updatedAt || 0)).slice(0, 8);
-  X.view.innerHTML = `<div class="enter">
-    ${head('target', 'Price tools', 'What should I quote?', 'Which part is the customer asking for? Pick it and you get a starting price, the lowest to go, and why.')}
-    <div class="q-search" style="--i:1">${icon('search', 20)}<input class="input" data-tool-q placeholder="Type a model, code, brand or truck…" value="${esc(quoteQ)}" autocomplete="off" enterkeyhint="search"></div>
-    <div class="rows" data-qres style="--i:2;margin-top:14px"></div>
-  </div>`;
-  const inp = $('[data-tool-q]', X.view), out = $('[data-qres]', X.view);
-  const draw = () => {
-    quoteQ = inp.value;
-    const q = inp.value.trim();
-    const list = q ? search(q, all).items.slice(0, 12) : recent;
-    out.innerHTML = (!q && list.length ? `<div class="pick-h">Recently priced</div>` : '') + (list.map(it => {
-      const p = priceOf(it);
-      return `<a class="row" href="#/quote?id=${it.id}"><div class="rt">${X.thumbOf(it)}</div><div class="rm"><b>${esc(it.name)}${it.status === 'sold' ? ' <span class="badge green">Sold</span>' : ''}</b><span>${esc(subOf(it))}</span></div>
-        <div class="rp tnum">${p ? priceText(p, { short: true }) : '<span class="faint" style="font:500 12.5px var(--f-body)">No price</span>'}</div></a>`;
-    }).join('') || `<div class="empty-s">${q ? `Nothing found for “${esc(q)}”. Try the code or the truck it fits.` : 'Set some prices first — then they show up here.'}</div>`);
-    hydrate(out);
-  };
-  inp.oninput = draw;
-  draw();
-  if (matchMedia('(pointer: fine)').matches) { inp.focus(); inp.setSelectionRange(inp.value.length, inp.value.length); }
-}
+document.addEventListener('change', e => {
+  const t = e.target.closest('[data-pl]'); if (!t || !X) return;
+  const s = plLoad();
+  if (t.dataset.pl === 'cat') { if (!t.value) return; const r = plAdd(X.allIt().filter(i => i.cat === t.value && i.status !== 'sold').map(i => i.id)); toast(r.added ? `Added ${r.added} model${r.added === 1 ? '' : 's'}` : 'Already on the list'); X.renderKeep(); return; }
+  if (t.dataset.pl === 'title') s.title = t.value;
+  if (t.dataset.pl === 'disc') s.disc = t.value.trim();
+  if (t.dataset.pl === 'fits') s.fits = t.checked;
+  plSave(s); X.renderKeep();
+});
 
 // ============================================================ price watch
 let wDays = 180;
@@ -277,7 +334,7 @@ export function renderWatch() {
   const rowB = (it, right, extra) => `<div class="row"><a class="rt" href="#/i/${it.id}">${X.thumbOf(it)}</a><a class="rm" href="#/i/${it.id}"><b>${esc(it.name)}</b><span>${extra}</span></a>${right}</div>`;
 
   X.view.innerHTML = `<div class="enter">
-    ${head('clock', 'Price tools', 'Price watch', 'Keep your prices fresh: what changed, where the family disagree, where sales don\'t match, and what you haven\'t checked for a while.')}
+    ${head('clock', 'Business tools', 'Price watch', 'Keep your prices fresh: what changed, where the family disagree, where sales don\'t match, and what you haven\'t checked for a while.')}
     <div class="stats w-stats" style="--i:1">
       ${tile('w-moves', 'trend', 'Price changes', moves.length, 'went up or down')}
       ${tile('w-differ', 'users', 'Family differ', differ.length, 'gap of 10% or more')}
@@ -321,19 +378,24 @@ document.addEventListener('click', async e => {
   if (!t || !X) return;
   const d = t.dataset;
   switch (d.tool) {
-    case 'cmp-add': {
-      const ids = compareIds();
-      pickModel({ title: 'Add to compare', skip: ids, near: X.getItem(ids[0]), onPick: it => { saveCmp([...ids, it.id]); X.renderKeep(); } });
-      break;
-    }
-    case 'cmp-rm': saveCmp(compareIds().filter(x => x !== d.id)); X.renderKeep(); break;
-    case 'cmp-clear': saveCmp([]); X.renderKeep(); break;
-    case 'cmp-item': addToCompare(d.id); break;
-    case 'q-change': pickModel({ title: 'Which part?', onPick: it => { location.hash = '#/quote?id=' + it.id; } }); break;
-    case 'q-copy': {
-      const it = X.getItem(d.id), q = suggestQuote(it, X.allIt());
-      await X.copyText(`${it.name} (${[catName(it), it.brand].filter(Boolean).join(', ')}) — ${money(q.start)}`);
-      toast('Copied — paste it in WhatsApp');
+    case 'pl-pick': pickMany(); break;
+    case 'pl-add': { const r = plAdd([d.id]); toast(r.added ? `Added — ${r.total} on the price list` : 'Already on the price list', { action: 'Open', onAction: () => { location.hash = '#/pricelist'; } }); break; }
+    case 'pl-cat': plAdd(X.allIt().filter(i => i.cat === d.cat && i.status !== 'sold').map(i => i.id)); location.hash = '#/pricelist'; break;
+    case 'pl-clear': { const old = plLoad(); plSave({ ...old, rows: [] }); X.renderKeep(); toast('List cleared', { action: 'Undo', onAction: () => { plSave(old); X.renderKeep(); } }); break; }
+    case 'pl-rm': { const s1 = plLoad(); s1.rows = s1.rows.filter(r => r.id !== d.id); plSave(s1); X.renderKeep(); break; }
+    case 'pl-qty': { const s1 = plLoad(), r = s1.rows.find(x => x.id === d.id); if (r) { r.qty = Math.max(1, Math.min(999, r.qty + +d.v)); plSave(s1); X.renderKeep(); } break; }
+    case 'pl-show': { const s1 = plLoad(); s1.show = d.v; plSave(s1); X.renderKeep(); break; }
+    case 'pl-price': plSetPrice(d.id); break;
+    case 'pl-copy': await X.copyText(await plText()); toast('Copied — paste it in WhatsApp'); break;
+    case 'pl-print': plPrint(); break;
+    case 'pl-img': {
+      t.disabled = true;
+      try {
+        const blob = await plImage(), name = plTitle(plLoad()).replace(/[^\w-]+/g, '-') + '.jpg';
+        const file = new File([blob], name, { type: 'image/jpeg' });
+        if (navigator.canShare?.({ files: [file] })) { try { await navigator.share({ files: [file], text: await plText() }); } catch { } }
+        else { const a = document.createElement('a'); a.href = URL.createObjectURL(blob); a.download = name; a.click(); setTimeout(() => URL.revokeObjectURL(a.href), 4000); toast('Image saved'); }
+      } finally { t.disabled = false; }
       break;
     }
     case 'w-days': wDays = +d.v; X.renderKeep(); break;

@@ -63,7 +63,7 @@ function amountFilter(q) {
   return null;
 }
 
-const EXAMPLES = ['Price of GE13', 'Quote GE13', 'Compare GE13 and GH13', 'Hino engines', 'No price yet', 'What fits CD48?', 'Sold this month', 'Engines under 5000', 'Most expensive engine'];
+const EXAMPLES = ['Price of GE13', 'Price list', 'Hino engines', 'No price yet', 'What fits CD48?', 'Sold this month', 'Engines under 5000', 'Most expensive engine'];
 
 export function answer(raw, all) {
   const q = norm(raw);
@@ -81,25 +81,8 @@ export function answer(raw, all) {
   if (has(q, /\b(price watch|price changes?|prices? changed|went up|went down|naik|turun|old prices?|outdated|check again|disagree)\b/)) {
     return { text: `<b>Price watch</b> shows prices that went up or down, ranges where the family differ a lot, sales that don't match your price, and prices you haven't checked for a while.`, more: { href: '#/watch', label: 'Open price watch' } };
   }
-  const pick = s => { const t = norm(s).replace(/\b(compare|banding|bandingkan|quote|quoting|price|prices|harga|of|for|the|a|what|should|i|to|ask|charge|sell|how|much|berapa|sebut|nak|with|between)\b/g, ' ').trim(); return t ? search(t, all).items[0] : null; };
-  if (has(q, /\b(compare|banding|bandingkan|vs|versus)\b/)) {
-    const parts = raw.replace(/\b(compare|bandingkan|banding)\b/ig, '').split(/\s+(?:vs\.?|versus|and|dan|dengan|with|&)\s+|,|\//i).map(pick).filter(Boolean);
-    const ids = [...new Set(parts.map(i => i.id))].slice(0, 4);
-    if (ids.length < 2) return { text: `Tell me two models, like “compare GE13 and GH13”. Or open Compare and pick them.`, more: { href: '#/compare', label: 'Open compare' } };
-    const list = ids.map(id => all.find(i => i.id === id));
-    const pr = list.filter(priceOf).sort((a, b) => priceOf(a).min - priceOf(b).min);
-    let t = `Comparing ${list.map(i => `<b>${esc(i.name)}</b>`).join(' and ')}.`;
-    if (pr.length > 1) { const lo = pr[0], hi = pr.at(-1), d = priceOf(hi).min - priceOf(lo).min; t += d ? ` <b>${esc(lo.name)}</b> is cheaper by about <b>${money(d)}</b>.` : ' They cost about the same.'; }
-    return { text: t, list, more: { href: '#/compare?ids=' + ids.join(','), label: 'See them side by side' } };
-  }
-  if (has(q, /\b(quote|quoting|sebut harga)\b/) || has(q, /\bwhat (price )?(should|to) i (ask|charge|sell|quote)\b/) || has(q, /\bhow much (should|to) (i )?(ask|charge|quote)\b/)) {
-    const it = pick(raw);
-    if (!it) return { text: `Which part? Try “quote GE13” or “what should I quote for front axle CD48”.`, more: { href: '#/quote', label: 'Open the quote helper' } };
-    const s = suggestQuote(it, all), rng = r => (r.min === r.max ? money(r.min) : `${money(r.min)} to ${money(r.max)}`);
-    const t = s.start != null
-      ? `For <b>${esc(it.name)}</b>: start at <b>${money(s.start)}</b>, don't go below <b>${money(s.floor)}</b>.${s.simR ? ` Similar models: ${rng(s.simR)}.` : ''}`
-      : `<b>${esc(it.name)}</b> has no price yet.${s.simR ? ` Similar models are ${rng(s.simR)} — ask the family before you quote.` : ' Ask the family, then set the price.'}`;
-    return { text: t, list: [it], more: { href: '#/quote?id=' + it.id, label: 'Open the quote helper' } };
+  if (has(q, /\b(price ?list|senarai harga|bulk|borong)\b/)) {
+    return { text: `<b>Price list</b> lets you pick many models at once — a whole category or a mix — set how many, give a discount, and send one list by WhatsApp, image or PDF.`, more: { href: '#/pricelist', label: 'Open price list' } };
   }
 
   // shop words -> meaning (e.g. "kepala" -> "cabin")
@@ -213,7 +196,7 @@ export function answer(raw, all) {
           if (i.status === 'sold') t += ' <span class="badge green">Sold</span>';
           return t;
         });
-        return { text: lines.join('<br>'), list: top, more: top.length === 1 ? { href: '#/quote?id=' + top[0].id, label: 'What should I quote?' } : null };
+        return { text: lines.join('<br>'), list: top };
       }
       return { text: `I found <b>${found.length}</b> matches for “${esc(rest)}”${found.length > 6 ? ' — here are the closest' : ''}:`, list: top };
     }

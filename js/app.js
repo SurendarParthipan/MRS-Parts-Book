@@ -5,12 +5,12 @@ import { icon } from './icons.js';
 import { $, $$, esc, toast, sheet, confirmBox, imgTag, hydrate, importPhoto, pickFiles, lightbox, countUp, avatar, fmtDate, today, forgetPhoto, setPhotoFetcher } from './ui.js';
 import * as cloud from './cloud.js';
 import { initQuick, openQuick, openShare, wireMic, canListen } from './quick.js';
-import { initTools, brainStats, toolCards, renderTools, renderCompare, renderQuote, renderWatch } from './tools.js';
+import { initTools, brainStats, toolCards, renderTools, renderPriceList, renderWatch } from './tools.js';
 import { money, num, range, priceOf, priceText, needsPrice, soldStats, migrate } from './prices.js';
 import { search, highlight, norm } from './search.js';
 import { answer } from './ask.js';
 
-const VERSION = '2.0.0';
+const VERSION = '2.1.0';
 const view = $('#view');
 const ui = {
   group: 'all',
@@ -70,7 +70,7 @@ function shell(route) {
     <button class="nav-link" data-act="quick">${icon('camera', 18)}Quick capture</button>
     <a class="nav-link ${route === 'cats' && !g ? 'on' : ''}" href="#/cats">${icon('grid', 18)}All categories<span class="count">${C.categories.length}</span></a>
     <a class="nav-link ${on('check')}" href="#/check">${icon('tag', 18)}No price yet<span class="count">${n}</span></a>
-    <a class="nav-link ${on('tools')}" href="#/tools">${icon('trend', 18)}Price tools</a>
+    <a class="nav-link ${on('tools')}" href="#/tools">${icon('trend', 18)}Business tools</a>
     <a class="nav-link ${on('sales')}" href="#/sales">${icon('cash', 18)}Sales log</a>
     <button class="nav-link ask-link" data-act="ask">${icon('chat', 18)}Ask<span class="count gold">New</span></button>
     <div class="nav-label">Groups</div>
@@ -157,8 +157,7 @@ const CMDS = [
   ['add', 'plus', 'Add a model', { act: 'add' }],
   ['quick', 'camera', 'Quick capture — photo, voice, price', { act: 'quick' }],
   ['ask', 'chat', 'Open the Ask chat', { act: 'ask' }],
-  ['quote', 'target', 'What should I quote?', { href: '#/quote' }],
-  ['compare', 'compare', 'Compare models', { href: '#/compare' }],
+  ['list', 'list', 'Price list — many models at once', { href: '#/pricelist' }],
   ['watch', 'clock', 'Price watch', { href: '#/watch' }],
   ['check', 'tag', 'Models with no price', { href: '#/check' }],
   ['parts', 'grid', 'All categories', { href: '#/cats' }],
@@ -221,7 +220,7 @@ function renderHome() {
     <div class="cmd" style="--i:1">
       <label class="cmd-bar"><span class="cmd-pr">&gt;</span><input id="cmdq" placeholder="search a part, ask a question, or type / for commands" autocomplete="off" spellcheck="false" enterkeyhint="go" value="${esc(cmdState.q)}"><kbd>Enter</kbd></label>
       <div class="cmd-out" id="cmdout"></div>
-      <div class="cmd-hints" id="cmdhints">${['Price of GE13', 'Hino engines', 'What to quote for 6D24', '/watch', '/quick', '/sync'].map(h => `<button class="chip" data-cmd="${esc(h)}">${esc(h)}</button>`).join('')}</div>
+      <div class="cmd-hints" id="cmdhints">${['Price of GE13', 'Hino engines', '/list', '/watch', '/quick', '/sync'].map(h => `<button class="chip" data-cmd="${esc(h)}">${esc(h)}</button>`).join('')}</div>
     </div>
 
     <div class="brain-grid" style="--i:2">
@@ -253,7 +252,7 @@ function renderHome() {
       <div class="catmap stagger">${cats.map(catTile).join('')}</div>
     </div>
 
-    <div class="section" style="--i:4"><div class="section-h"><h2>Price tools</h2><a class="link" href="#/tools">Open ${icon('right', 16)}</a></div>${toolCards(true)}</div>
+    <div class="section" style="--i:4"><div class="section-h"><h2>Business tools</h2><a class="link" href="#/tools">Open ${icon('right', 16)}</a></div>${toolCards(true)}</div>
 
     ${recent.length ? `<div class="section" style="--i:5"><div class="section-h"><h2>Recently updated</h2></div>
       <div class="rail">${recent.map((it, i) => itemCard(it, i)).join('')}</div></div>` : ''}
@@ -339,7 +338,7 @@ function renderCategory(id) {
     <section class="hero ${catPhoto(c) ? '' : 'noimg'}" style="--i:0"><div class="bgimg">${catPhoto(c) ? imgTag(catPhoto(c), { thumb: false }) : ''}</div>
       <div class="in"><div class="hx"><div class="eyebrow">${icon(grp.icon, 14)}${c.n} · ${esc(grp.name)}</div><h1>${esc(c.name)}</h1><p>${esc(c.desc)}</p>
         <div class="hstats"><div><b class="tnum">${all.length}</b><span>models</span></div><div><b class="tnum">${priced}</b><span>with a price</span></div>${sold.length ? `<div><b class="tnum">${sold.length}</b><span>sold</span></div>` : ''}</div></div>
-        <button class="btn primary lg" data-act="add" data-cat="${id}">${icon('plus', 18)}Add ${esc(c.name.toLowerCase())} model</button></div>
+        ${all.length ? `<button class="btn lg" data-tool="pl-cat" data-cat="${id}">${icon('list', 18)}Price list</button>` : ''}<button class="btn primary lg" data-act="add" data-cat="${id}">${icon('plus', 18)}Add ${esc(c.name.toLowerCase())} model</button></div>
     </section>
     ${all.length || sold.length ? `<div class="toolbar" style="--i:1">
       <div class="grow chips scroll">${brands.length > 1 || sold.length ? `<button class="chip ${br === 'all' && !showSold ? 'on' : ''}" data-brand="all">All <span class="n">${all.length}</span></button>` : ''}
@@ -429,7 +428,7 @@ function renderItem(id) {
             : `<div class="bigprice none">No price yet</div>`}
             ${bar}
             <div class="insight">${icon('info', 18)}<div>${insightTxt}</div></div>
-            <div class="p-tools"><a class="btn sm" href="#/quote?id=${it.id}">${icon('target', 15)}What to quote</a><button class="btn sm" data-tool="cmp-item" data-id="${it.id}">${icon('compare', 15)}Compare</button></div>
+            <div class="p-tools"><button class="btn sm" data-tool="pl-add" data-id="${it.id}">${icon('list', 15)}Add to price list</button></div>
           </div>
         </div>
 
@@ -546,7 +545,7 @@ async function renderSettings() {
           <button class="set-row" data-list="words"><div class="sx"><b>Shop words</b><span>Your own words for search &amp; Ask (e.g. kepala → cabin) · ${Object.keys(C.words).length} added</span></div>${icon('right', 18)}</button></div>
         <div class="panel">
           <a class="set-row" href="#/check"><div class="sx"><b>No price yet</b><span>${items().filter(needsPrice).length} models waiting for a price</span></div>${icon('right', 18)}</a>
-          <a class="set-row" href="#/tools"><div class="sx"><b>Price tools</b><span>What to quote, compare, price watch</span></div>${icon('right', 18)}</a>
+          <a class="set-row" href="#/tools"><div class="sx"><b>Business tools</b><span>Price list, price watch</span></div>${icon('right', 18)}</a>
           <a class="set-row" href="#/sales"><div class="sx"><b>Sales log</b><span>Every sale you logged, by month</span></div>${icon('right', 18)}</a>
           <a class="set-row" href="#/help"><div class="sx"><b>Help — how to do things</b><span>Step-by-step for everything in the app</span></div>${icon('right', 18)}</a></div>
       </div>
@@ -1022,7 +1021,7 @@ function renderHelp() {
     ['users', 'Family names', `Settings → <b>Family</b>. Change “Brother 1 / Brother 2” to real names, or add more people. These are the names you tap when setting a price.`],
     ['download', 'Backup & moving to a new device', `Settings → <b>Save a backup file</b> saves everything (models, photos, prices, your categories and lists) into one file. On another PC or phone open the app and use <b>Restore from backup</b>. Even with cloud sync on, save a backup once a month — it is your own copy.`],
     ['camera', 'Quick capture, voice and sending to customers', `<b>Quick capture</b> (the camera button at the bottom on the phone, or in the sidebar): the camera opens straight away. Take the photo, tap the category, type or say the name and price, then <b>Save</b>. <b>Save &amp; next</b> keeps the category and opens the camera again — good for walking the yard. If you already have that model, it asks whether to add the photo and price to it.<br><br><b>Voice:</b> tap the round mic and speak, e.g. “GE13, Father says 5500” or “front axle CD48, 1500 to 1700, Brother 1”. It fills in the model, category, price and who — check it, then Save. The mic is also in <b>Set price</b>. Voice needs internet on most phones and works best in Chrome. If the mic is blocked, tap the lock icon next to the web address and allow it.<br><br><b>Send to customer:</b> on a model tap <b>Send</b> (or on the quote page). It makes a picture card with the photo, name, what it fits and the price (your “start at” price, another price, or no price). Tap <b>Share</b> and pick WhatsApp. Put your phone number on the card once — it is remembered.`],
-    ['trend', 'Price tools — quote, compare, watch', `Open <b>Price tools</b> (sidebar, Home, or Settings on the phone).<br><br><b>What should I quote?</b> When a customer asks for a part, pick it. You get <b>Start at</b> (the top of your price, or what it usually sold for if that is higher) and <b>Don't go below</b> (the bottom of your price), plus why: who gave the price and when, what it really sold for, and similar models. <b>Copy for WhatsApp</b> copies a ready message. It warns you when a price is more than 6 months old.<br><br><b>Compare:</b> on any model tap <b>Compare</b>, then add up to 3 more. Cheapest is green, highest is gold.<br><br><b>Price watch:</b> prices that went up or down, ranges where the family differ a lot, sales that don't match your price, and prices to check again.<br><br>All of these only use the prices and sales you saved — the more you add, the better they get.`],
+    ['trend', 'Business tools — price list & price watch', `Open <b>Business tools</b> (sidebar, Home, or Settings on the phone).<br><br><b>Price list:</b> for bulk buyers. Tap <b>Pick models</b> and tick as many as you want (search, filter by category, or <b>Select all shown</b>), or add a whole category in one go. You can also tap <b>Add to price list</b> on any model, or <b>Price list</b> on a category page. Use + / − for how many pieces. Tap a price to give a <b>deal price</b> for this list only. Choose which price to show (top, range, lowest or none), type a discount like <b>10%</b> or <b>500</b>, then <b>Copy for WhatsApp</b>, <b>Share as image</b> or <b>Print / save PDF</b>. The list stays until you clear it.<br><br><b>Price watch:</b> prices that went up or down, ranges where the family differ a lot, sales that don't match your price, and prices you haven't checked for a while.`],
     ['cloud', 'Cloud sync — PC and phone together', `<b>Set up (once, on the PC):</b> Settings → <b>Set up cloud sync</b> and follow the 5 steps. Your data goes to your own free Supabase project; only you can sign in.<br><br><b>Phone:</b> on the PC open Settings → <b>Cloud settings</b> → <b>Copy phone setup link</b>, send it to yourself, open it on the phone and sign in with the same email and password. Then in the phone's browser menu tap <b>Add to Home screen</b> (Chrome) or <b>Share → Add to Home Screen</b> (Safari).<br><br><b>Every day:</b> nothing to do. Changes upload by themselves within a few seconds, and the other device picks them up within a minute or when you open the app. The cloud icon next to Settings shows green = up to date, gold = syncing, red = problem. No internet? Keep working — it syncs when you are back online.<br><br><b>Same model changed on both?</b> The newest change wins.<br><b>Problem?</b> Settings → Cloud sync shows the reason. "Wrong email or password" → sign in again. "The table is missing" → run the setup code again (step 2). Free Supabase projects pause after a week with no use — open supabase.com and press <b>Restore</b>, your data is safe.`],
     ['sun', 'Light or dark', `Tap the sun/moon icon, or Settings → <b>Theme</b>.`],
     ['alert', 'Something looks wrong', `Close and reopen the app first. If categories got messed up, Settings → <b>Reset categories &amp; lists</b> brings back the original 38 (your models are kept). Your data is only lost if you use <b>Erase everything</b> or clear the browser's data — so keep a backup.`],
@@ -1313,7 +1312,7 @@ function parse() {
 async function draw() {
   const { a, b, qs } = parse();
   view.onclick = null;
-  shell(a === 'c' ? 'cats' : a === 'i' ? 'cats' : ['compare', 'quote', 'watch'].includes(a) ? 'tools' : a);
+  shell(a === 'c' ? 'cats' : a === 'i' ? 'cats' : ['pricelist', 'watch'].includes(a) ? 'tools' : a);
   if (a === 'home') renderHome();
   else if (a === 'cats') renderCats(qs.get('g'));
   else if (a === 'c') renderCategory(b);
@@ -1324,8 +1323,8 @@ async function draw() {
   else if (a === 'manage') renderManage();
   else if (a === 'help') renderHelp();
   else if (a === 'tools') renderTools();
-  else if (a === 'compare') renderCompare(qs);
-  else if (a === 'quote') renderQuote(qs);
+  else if (a === 'pricelist') renderPriceList(qs);
+  else if (a === 'compare' || a === 'quote') { location.replace('#/tools'); return; }
   else if (a === 'practice') { location.replace('#/tools'); return; }
   else if (a === 'watch') renderWatch();
   else if (a === 'connect') { connectFromLink(qs); return; }
