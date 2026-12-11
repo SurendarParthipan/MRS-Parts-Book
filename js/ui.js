@@ -118,21 +118,45 @@ export async function importPhoto(file) {
     c.getContext('2d').drawImage(bmp, 0, 0, c.width, c.height);
     return new Promise(r => c.toBlob(r, 'image/jpeg', q));
   };
-  const rec = { id: uid(), full: await make(1600, .84), thumb: await make(520, .78) };
-  await putPhoto(rec);
-  return { t: 'blob', id: rec.id };
+  try {
+    const full = await make(1600, .84), thumb = await make(520, .78);
+    if (!full || !thumb) throw new Error('The phone could not convert this photo');
+    const rec = { id: uid(), full, thumb };
+    await putPhoto(rec);
+    return { t: 'blob', id: rec.id };
+  } finally { bmp.close?.(); if (bmp._url) URL.revokeObjectURL(bmp._url); }
 }
 function loadImg(file) {
-  return new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = URL.createObjectURL(file); });
+  return new Promise((res, rej) => { const i = new Image(), u = URL.createObjectURL(file); i._url = u; i.onload = () => res(i); i.onerror = () => { URL.revokeObjectURL(u); rej(new Error('This photo could not be opened')); }; i.src = u; });
 }
+// The <input> stays in the page until the photo arrives: phones (Android
+// Chrome especially) can throw away a detached input while the camera app is
+// open, and then the photo never comes back.
+let livePick = null;
 export function pickFiles({ camera = false, multiple = true } = {}) {
   return new Promise(res => {
+    livePick?.remove();
     const inp = document.createElement('input');
     inp.type = 'file'; inp.accept = 'image/*'; inp.multiple = multiple && !camera;
-    if (camera) inp.capture = 'environment';
-    inp.onchange = () => res([...inp.files]);
+    if (camera) inp.setAttribute('capture', 'environment');
+    inp.style.cssText = 'position:fixed;left:-9999px;top:0;width:1px;height:1px;opacity:0';
+    document.body.append(inp);
+    livePick = inp;
+    let done = false;
+    const finish = files => { if (done) return; done = true; res(files); setTimeout(() => { inp.remove(); if (livePick === inp) livePick = null; }, 1000); };
+    inp.addEventListener('change', () => finish([...(inp.files || [])]));
+    inp.addEventListener('cancel', () => finish([]));
     inp.click();
   });
+}
+// import several photos; failures are reported, never silent
+export async function importPhotos(files, onEach) {
+  const out = [];
+  for (const f of files) {
+    try { const p = await importPhoto(f); out.push(p); onEach?.(p); }
+    catch (err) { console.error(err); toast(files.length > 1 ? 'One photo could not be saved — try again' : 'That photo could not be saved — try again'); }
+  }
+  return out;
 }
 
 // ---------- lightbox ----------

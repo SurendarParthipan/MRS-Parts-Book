@@ -4,7 +4,7 @@
 import { C, catPhoto } from './catalog.js';
 import * as db from './db.js';
 import { icon } from './icons.js';
-import { $, $$, esc, toast, sheet, confirmBox, imgTag, hydrate, importPhoto, pickFiles, photoURL, avatar, today } from './ui.js';
+import { $, $$, esc, toast, sheet, confirmBox, imgTag, hydrate, importPhoto, importPhotos, pickFiles, photoURL, avatar, today } from './ui.js';
 import { money, num, priceOf, priceText, suggestQuote } from './prices.js';
 import { norm } from './search.js';
 
@@ -128,7 +128,8 @@ const recentCats = () => { try { return JSON.parse(localStorage.getItem(RECENT))
 const useCat = id => localStorage.setItem(RECENT, JSON.stringify([id, ...recentCats().filter(x => x !== id)].slice(0, 6)));
 
 export function openQuick({ cat = '', autoCamera = matchMedia('(pointer: coarse)').matches } = {}) {
-  let photos = [], saved = false;
+  let photos = [], saved = false, closed = false, gen = 0;
+  const pending = new Set();
   const st = { cat: cat || recentCats()[0] || '', who: [] };
   const catChips = () => {
     const rec = [...new Set([st.cat, ...recentCats()].filter(id => id && C.byId[id]))].slice(0, 6);
@@ -150,16 +151,29 @@ export function openQuick({ cat = '', autoCamera = matchMedia('(pointer: coarse)
         <div class="chips" data-qwho>${X.people().map(f => `<button type="button" class="chip" data-v="${esc(f)}">${avatar(f, 20)}${esc(f)}</button>`).join('')}</div></div>
     </div>`,
     foot: `<button class="btn ghost" data-more>${icon('edit', 16)}Save &amp; add details</button><button class="btn" data-next>${icon('camera', 16)}Save &amp; next</button><button class="btn primary" data-save>${icon('check', 17)}Save</button>`,
-    onClose: () => { if (!saved) photos.forEach(p => db.deletePhoto(p.id)); },
+    onClose: () => { closed = true; if (!saved) photos.forEach(p => db.deletePhoto(p.id)); },
   });
   const el = s.el;
   const drawPhotos = () => {
     $('[data-qph]', el).innerHTML = photos.map((p, i) => `<div class="qc-ph">${imgTag(p)}<button type="button" class="icon-btn" data-rmph="${i}" aria-label="Remove photo">${icon('close', 14)}</button></div>`).join('') +
+      [...pending].map(() => `<div class="qc-ph qc-busy"><span class="spin"></span><small>Saving photo…</small></div>`).join('') +
       `<button type="button" class="qc-add" data-cam>${icon('camera', 24)}<span>${photos.length ? 'Another' : 'Take photo'}</span></button>
        <button type="button" class="qc-add ghost" data-gal>${icon('image', 22)}<span>Gallery</span></button>`;
     hydrate($('[data-qph]', el));
   };
-  const addFiles = async files => { for (const f of files) photos.push(await importPhoto(f)); drawPhotos(); };
+  // photos are converted in the background; Save waits for them so none get lost
+  const addFiles = files => {
+    if (!files.length) return;
+    const my = gen;
+    const job = importPhotos(files).then(list => {
+      pending.delete(job);
+      if (closed && !saved) { list.forEach(p => db.deletePhoto(p.id)); return; }
+      if (my !== gen) { list.forEach(p => db.deletePhoto(p.id)); return; }
+      photos.push(...list); if (!closed) drawPhotos();
+    });
+    pending.add(job); drawPhotos();
+    return job;
+  };
   const drawCats = () => { $('[data-qcats]', el).innerHTML = catChips(); };
   const setWho = list => $$('[data-qwho] .chip', el).forEach(c => c.classList.toggle('on', list.includes(c.dataset.v)));
   drawPhotos();
@@ -181,11 +195,12 @@ export function openQuick({ cat = '', autoCamera = matchMedia('(pointer: coarse)
   }, { live: $('[data-live]', el) });
 
   const reset = () => {
-    photos = []; drawPhotos();
+    photos = []; gen++; pending.clear(); drawPhotos();
     ['#qc-n', '#qc-a', '#qc-b'].forEach(q => ($(q, el).value = ''));
     const live = $('[data-live]', el); if (live) live.textContent = 'Next one — tap and speak, or type';
   };
   const save = async mode => {
+    if (pending.size) { toast('Saving the photo…'); await Promise.all([...pending]); }
     const name = $('#qc-n', el).value.trim();
     if (!st.cat) return toast('Pick a category');
     if (!name) { $('#qc-n', el).focus(); return toast('Type the model or name'); }

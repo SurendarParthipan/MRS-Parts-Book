@@ -2,7 +2,7 @@ import { WEBSITE_ENGINES } from './data.js';
 import { C, loadCatalog, saveCatalog, resetCatalog, catPhoto, newId, catalogData } from './catalog.js';
 import * as db from './db.js';
 import { icon } from './icons.js';
-import { $, $$, esc, toast, sheet, confirmBox, imgTag, hydrate, importPhoto, pickFiles, lightbox, countUp, avatar, fmtDate, today, forgetPhoto, setPhotoFetcher } from './ui.js';
+import { $, $$, esc, toast, sheet, confirmBox, imgTag, hydrate, importPhoto, importPhotos, pickFiles, lightbox, countUp, avatar, fmtDate, today, forgetPhoto, setPhotoFetcher } from './ui.js';
 import * as cloud from './cloud.js';
 import { initQuick, openQuick, openShare, wireMic, canListen } from './quick.js';
 import { initTools, brainStats, toolCards, renderTools, renderPriceList, renderWatch } from './tools.js';
@@ -11,7 +11,7 @@ import { search, highlight, norm } from './search.js';
 import { answer } from './ask.js';
 import { startNetworkBg } from './bg.js';
 
-const VERSION = '2.2.0';
+const VERSION = '2.2.1';
 const view = $('#view');
 const ui = {
   group: 'all',
@@ -620,15 +620,19 @@ function openItemForm({ cat, item } = {}) {
     $$('[data-cover]', el).forEach(b => b.onclick = () => { const [p] = photos.splice(+b.dataset.cover, 1); photos.unshift(p); drawPhotos(); });
     const add = async camera => {
       const files = await pickFiles({ camera });
-      for (const f of files) { try { photos.push(await importPhoto(f)); } catch { toast('Could not read one photo'); } }
-      drawPhotos();
+      if (!files.length) return;
+      const job = importPhotos(files).then(list => { photos.push(...list); el._pending.delete(job); drawPhotos(); });
+      el._pending.add(job);
+      $('#pp', el).insertAdjacentHTML('afterbegin', '<div class="pp qc-busy"><span class="spin"></span><small>Saving photo…</small></div>');
     };
     $('[data-cam]', el)?.addEventListener('click', () => add(true));
     $('[data-gal]', el).onclick = () => add(false);
   };
+  el._pending = new Set();
   drawPhotos();
 
   el.querySelector('[data-save]').onclick = async () => {
+    if (el._pending.size) { toast('Saving the photo…'); await Promise.all([...el._pending]); }
     const v = id => $('#' + id, el)?.value.trim() ?? '';
     if (!v('f-cat')) { $('#f-cat', el).focus(); return toast('Choose a category'); }
     if (!v('f-name')) { $('#f-name', el).focus(); return toast('Type the model name'); }
@@ -1265,8 +1269,11 @@ document.addEventListener('click', async e => {
     case 'addphoto': if (it) {
       const files = await pickFiles({ camera: false });
       if (!files.length) break;
-      for (const f of files) it.photos.push(await importPhoto(f));
-      await db.saveItem(it); toast(files.length > 1 ? `${files.length} photos added` : 'Photo added');
+      toast('Saving photo…');
+      const list = await importPhotos(files);
+      if (!list.length) break;
+      it.photos.push(...list);
+      await db.saveItem(it); toast(list.length > 1 ? `${list.length} photos added` : 'Photo added');
     } break;
     case 'delete': if (it && await confirmBox({ title: 'Delete this model?', text: `${it.name} with its photos, prices and sales will be removed for good. If you sold it, use "Sold it" instead — that keeps the history.`, ok: 'Delete for good' })) {
       const cat = it.cat; await db.deleteItem(it.id); toast('Model deleted'); go('#/c/' + cat);

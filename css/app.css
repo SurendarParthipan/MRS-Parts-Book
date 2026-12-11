@@ -1348,3 +1348,9 @@ kbd { border-radius: 4px; }
 /* ---------- v2.2 network background ---------- */
 .net-bg { position: fixed; inset: 0; width: 100%; height: 100%; z-index: 0; pointer-events: none; }
 @media print { .net-bg { display: none; } }
+
+/* ---------- v2.2.1 photo being saved ---------- */
+.qc-busy { display: grid; place-items: center; align-content: center; gap: 8px; border: 1px dashed var(--gold-line); background: var(--gold-soft); color: var(--gold-2); }
+.qc-busy small { font: 500 11px/1.2 var(--f-mono); text-align: center; padding: 0 6px; }
+.spin { width: 22px; height: 22px; border-radius: 99px; border: 2px solid var(--gold-line); border-top-color: var(--gold); animation: spin .8s linear infinite; }
+@keyframes spin { to { transform: rotate(360deg); } }
